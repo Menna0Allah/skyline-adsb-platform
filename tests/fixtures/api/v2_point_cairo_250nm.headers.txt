@@ -1,0 +1,10 @@
+HTTP/1.1 200 OK
+server: istio-envoy
+content-type: application/json
+cache-control: no-store
+content-encoding: zstd
+content-length: 3734
+x-envoy-upstream-service-time: 74
+strict-transport-security: max-age=31536000; includeSubDomains
+date: Mon, 14 Dec 2026 17:50:08 GMT
+

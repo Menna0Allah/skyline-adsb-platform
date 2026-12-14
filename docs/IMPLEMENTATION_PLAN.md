@@ -17,7 +17,7 @@ Tasks
 - [x] 0.1 Ask me: OS (Windows/WSL2, macOS, Linux), RAM, CPU cores, free disk, whether I have an adsb.lol API key (and which tier). Record in `docs/RUNBOOK.md` → "Host profile".
 - [x] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
 - [x] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
-- [ ] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
+- [x] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
 - [ ] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
 - [ ] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
 - [ ] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-14 — 0.4 adsb.lol API contract
+- Done: `docs/DATA_CONTRACTS.md` §1 (endpoints, quota windows, 429 behavior, response + aircraft fields, parser edge cases, coverage analysis) from the OpenAPI 3.1 spec at `/api/openapi.json` (v0.0.2). 3 fixtures in `tests/fixtures/api/` (77 KB).
+- Evidence: 3 live calls, all HTTP 200: Cairo 250 nm → 31 aircraft, East Med 250 nm → 82 aircraft, squawk 7700 → 0. Spec: max radius 250 nm; unkeyed windows 30 s / 1 min / 1 h / 1 day; 429 + `Retry-After`.
+- Issues / decisions: (1) successful responses carry **no quota headers**, so the poller must count its own requests (persisted). (2) Overlapping circles returned the same 31 aircraft twice, which confirms dedupe by `event_id` is needed. (3) `alt_baro` can be the string `"ground"`; `track`/`baro_rate` are missing on the ground. (4) With no key, ~3 circles × 480 calls/day = a ~9 min refresh, so the live API is for smoke tests only and replay stays the default.
+- Next: 0.5 archive traces (one day, one instance; ask the owner first if > 2 GB).
 
 ### 2026-12-14 — 0.3 VERSIONS.md approved
 - Done: owner approved D1–D6 as recommended (keep Flume 1.11.0; connector 5.1.0-2.2; Hadoop 3.4.3 with JDK 11 + 17; InfluxDB 2.7.12; Hive 4.1.0; Flink 2.2.2). VERSIONS.md status set to Approved; CLAUDE.md §2 connector version corrected.
