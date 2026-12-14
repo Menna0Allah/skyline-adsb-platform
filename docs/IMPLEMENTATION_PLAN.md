@@ -1,0 +1,191 @@
+# Implementation Plan — ADS-B Real-Time & Batch Data Platform
+
+How to use this file (for Claude Code):
+- Work **top to bottom**. Each phase has a goal, tasks, deliverables, and **acceptance criteria** (the commands that prove it works).
+- A phase is done only when **all** its acceptance criteria pass. Tick boxes `[x]` as you go.
+- Append to the **PROGRESS LOG** at the bottom after every task (newest first).
+- Milestones marked ★ are demo points. Stop and show me the result before continuing.
+
+Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (explain in log)
+
+---
+
+## Phase 0 — Bootstrap, discovery and decisions
+**Goal:** a clean repo skeleton, pinned versions, a verified understanding of the data, and written decisions. No services yet.
+
+Tasks
+- [ ] 0.1 Ask me: OS (Windows/WSL2, macOS, Linux), RAM, CPU cores, free disk, whether I have an adsb.lol API key (and which tier). Record in `docs/RUNBOOK.md` → "Host profile".
+- [ ] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
+- [ ] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
+- [ ] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
+- [ ] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
+- [ ] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
+- [ ] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
+
+Acceptance
+- `tree -L 2` matches the layout; `docs/VERSIONS.md`, `docs/DATA_CONTRACTS.md`, 8 ADRs exist.
+- Fixtures exist and are < 5 MB in total.
+- I have approved the versions table.
+
+---
+
+## Phase 1 — Core platform infrastructure
+**Goal:** HDFS, YARN, ZooKeeper, Kafka (KRaft), Postgres running healthy in Docker Compose on my machine.
+
+Tasks
+- [ ] 1.1 `infra/docker-compose.yml` with profiles (`core`, `realtime`, `batch`, `monitoring`), a shared network, named volumes, healthchecks, memory limits from `.env`.
+- [ ] 1.2 Custom Hadoop image (`infra/docker/hadoop/`): NameNode, DataNode, ResourceManager, NodeManager (single node, replication 1). Configs in `infra/config/hadoop/`. NodeManager memory sized to run 2 Flink jobs + 1 Spark job.
+- [ ] 1.3 ZooKeeper (single node) — used by HBase (Phase 4). Document how HDFS/YARN HA *would* use it (not enabled in dev; ADR note).
+- [ ] 1.4 Kafka 4.x KRaft single broker; `infra/scripts/create-topics.sh` creates the 3 topics with the configs in `CLAUDE.md §7`.
+- [ ] 1.5 Postgres (Hive metastore DB + Airflow DB, separate databases and users).
+- [ ] 1.6 `infra/scripts/init-hdfs.sh` creates the directory tree from `ARCHITECTURE.md §3.6` with correct permissions.
+- [ ] 1.7 `make up PROFILE=core`, `make down`, `make topics`, `make status` (prints health of every service).
+
+Acceptance
+- `make up PROFILE=core && make status` → all healthy.
+- `hdfs dfsadmin -report` shows 1 live DataNode; `hdfs dfs -ls -R /data | head` shows the zones.
+- `yarn node -list` shows 1 RUNNING NodeManager; a sample `hadoop jar … pi 2 10` job succeeds on YARN.
+- `kafka-topics.sh --describe` shows the 3 topics with correct partitions/retention; a console produce/consume round-trip works.
+- Total memory of the `core` profile documented in RUNBOOK.
+
+---
+
+## Phase 2 — Ingestion layer
+**Goal:** events flow from the replayer (and poller) through Flume into `adsb.positions.raw`.
+
+Tasks
+- [ ] 2.1 `ingestion/common`: pydantic event model v1, JSON Schema export, spool writer (append, fsync policy, hourly rotation), config loader, structured logging, Prometheus metrics endpoint.
+- [ ] 2.2 **Replayer**: reads traces for `--date`, filters region bbox, emits time-ordered events at `--speed` (×1..×60), `--loop`; **scenario injection** (`--scenario demo`) adds a 7700 squawk, a rapid descent and a holding pattern at known times.
+- [ ] 2.3 **Poller**: rotating query points from config, daily budget tracker (persists across restarts), `Retry-After` + backoff, quota metrics, computes `event_ts` from `now − seen_pos`.
+- [ ] 2.4 Flume agent image + `ingestion/flume/flume.conf` (Taildir → File channel → Kafka sink, key = `hex` via interceptor or header).
+- [ ] 2.5 Unit tests: mapping API→event and trace→event, budget logic, scenario injection (use fixtures, no network).
+- [ ] 2.6 `make replay DATE=… SPEED=…` and `make poll` targets.
+
+Acceptance
+- `make test` passes (ingestion tests ≥ 90% line coverage for mapping + budget modules).
+- With the replayer at ×10 for 5 min: `kafka-console-consumer` shows valid JSON events keyed by hex; message count ≈ spool line count (± 1%).
+- Kill and restart Flume during replay → no lost lines (compare counts).
+- One supervised poller run with my key: ≤ 5 API calls, events appear in Kafka.
+
+---
+
+## Phase 3 — Pipeline 1: real-time end to end ★
+**Goal:** live metrics in InfluxDB and a first working Grafana Live Airspace dashboard.
+
+Tasks
+- [ ] 3.1 Maven multi-module `streaming/` (common, sinks, realtime-job, archive-job), Java 17, shaded jars, spotless.
+- [ ] 3.2 `streaming/common`: event POJO, JSON deserializer, schema validator, enrichment utilities (country polygon index, airport KD-tree or grid index, airline lookup, alt band, phase) with unit tests. Reference data loaded from `reference-data/` (download script, not committed).
+- [ ] 3.3 Realtime job operators: validate → DLQ side output, watermarks (60 s), dedupe (keyed state + TTL), enrich, sliding windows (1 min / 15 s), latest-position emitter, alert rules (§3.3 of ARCHITECTURE).
+- [ ] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
+- [ ] 3.5 Kafka sink for `adsb.alerts` (exactly-once) and DLQ sink.
+- [ ] 3.6 Checkpointing: RocksDB, 60 s, exactly-once, HDFS path, retained on cancel. `make submit-realtime` builds and runs the job on YARN (application mode) from a `flink-client` container.
+- [ ] 3.7 InfluxDB 2.7 container + `influx-setup.sh` (org, buckets with retention, tokens into `.env`).
+- [ ] 3.8 Grafana container with provisioned InfluxDB datasource and **Live Airspace v1**: stat tiles, geomap, aircraft by altitude band, alerts table.
+- [ ] 3.9 Tests: MiniCluster test that feeds fixture events (incl. duplicates, late and invalid ones) and asserts window outputs, DLQ count and alerts.
+
+Acceptance ★ (demo to me)
+- `make up PROFILE=realtime && make submit-realtime && make replay DATE=<fixture day> SPEED=10 SCENARIO=demo`
+- YARN UI shows the Flink app RUNNING; Flink UI shows checkpoints completing < 10 s.
+- Grafana Live Airspace shows aircraft on the map within 30 s and the injected 7700 alert in the table and as an annotation.
+- DLQ topic receives the deliberately invalid fixture events with `error_reason`.
+- Duplicate fixture events do **not** double-count (verified by test + a Flux query).
+
+---
+
+## Phase 4 — Per-aircraft state in HBase
+**Goal:** millisecond lookups of any aircraft's current state and flight history.
+
+Tasks
+- [ ] 4.1 HBase 2.6 image (master + regionserver, ZooKeeper from Phase 1, root dir on HDFS).
+- [ ] 4.2 `create-hbase-tables.sh`: `adsb` namespace, `aircraft` (pre-split 8), `flights` (TTL 365 d).
+- [ ] 4.3 Custom **HBase sink** (BufferedMutator, flush on checkpoint, idempotent puts) + flight-session logic in the realtime job (session gap 20 min → row in `flights`).
+- [ ] 4.4 Small CLI `tools/aircraft_lookup.py <hex>` that prints state + last 5 flights (via HBase REST/Thrift or Java shell wrapper) — for the demo.
+
+Acceptance
+- `hbase shell` → `status` healthy; `get 'adsb:aircraft','<hex>'` returns current state while replay runs.
+- Lookup CLI returns in < 100 ms for a warm key.
+- Restarting the Flink job does not create duplicate flight rows (row key determinism test).
+
+---
+
+## Phase 5 — Pipeline 2: archive to HDFS + Hive
+**Goal:** every raw event stored as partitioned Parquet and queryable with SQL.
+
+Tasks
+- [ ] 5.1 Archive job: KafkaSource (group `hdfs-archiver`), validation, Parquet `FileSink`, bucket assigner on event_ts `dt=/hour=`, roll on checkpoint. `make submit-archive`.
+- [ ] 5.2 Hive metastore + HiveServer2 containers (Postgres backend).
+- [ ] 5.3 `batch/sql/` DDL: `raw_live_positions`, `raw_official_positions`, `clean_positions`, `flights`, `daily_kpis`, `dq_results` (external, partitioned, Parquet).
+- [ ] 5.4 Hourly Airflow DAG or script to register partitions (Airflow container arrives in Phase 6; use a script now, move into DAG then).
+
+Acceptance
+- After 15 min of replay: `hdfs dfs -ls /data/raw/live/dt=*/hour=*/` shows Parquet files; no `.inprogress` files older than 10 min.
+- `beeline -e "select count(*) from raw_live_positions where dt='…'"` ≈ Kafka message count for that period.
+- Kill a NodeManager during writing → job recovers, counts still match (no duplicates).
+
+---
+
+## Phase 6 — Batch: Airflow + Spark nightly ★
+**Goal:** the nightly DAG from `ARCHITECTURE.md §3.7` runs green and fills the Trends dashboard.
+
+Tasks
+- [ ] 6.1 Airflow container(s) (LocalExecutor, Postgres DB), `spark-client` image able to `spark-submit --master yarn`, Slack webhook from env.
+- [ ] 6.2 Spark jobs in `batch/jobs/` with `--dt` and local-mode tests: `ingest_official`, `clean_positions`, `build_flights`, `daily_kpis`, `reconcile`, `compact_small_files`, `publish_kpis`.
+- [ ] 6.3 `batch/quality/`: checks (row count > threshold, null ratio, ranges, duplicate rate < 0.5%, freshness) writing to `dq_results`; DAG fails on breach.
+- [ ] 6.4 DAG `adsb_daily` + DAG `adsb_hourly_partitions`; retries, SLA, failure callback.
+- [ ] 6.5 Backfill the last 30 days (ask me before downloading; filter to region immediately and delete staging tars).
+- [ ] 6.6 Grafana **Trends** dashboard on `adsb_daily`.
+
+Acceptance ★
+- `airflow dags test adsb_daily <date>` succeeds; UI shows all tasks green for 30 backfilled days.
+- Re-running the same date produces identical row counts (idempotency).
+- `reconcile` writes a coverage % per day; Trends dashboard shows 30 days of KPIs.
+- Raw live partitions for compacted days have ≤ 4 files per hour.
+
+---
+
+## Phase 7 — Monitoring, alerting, pipeline health
+**Goal:** I can see the health of every pipeline and get alerted when something breaks.
+
+Tasks
+- [ ] 7.1 Prometheus + exporters: Kafka (consumer lag), Flink metrics reporter (Prometheus), Airflow (statsd exporter), node/container metrics, poller/replayer metrics.
+- [ ] 7.2 Grafana **Pipeline Health** dashboard (panels in ARCHITECTURE §3.9).
+- [ ] 7.3 Grafana alert rules + contact points (Slack webhook, email optional) from ARCHITECTURE §3.9; all provisioned as files.
+- [ ] 7.4 Polish all dashboards: variables, units, color map, thresholds, descriptions on every panel, dark theme, footer credit, links between dashboards.
+
+Acceptance
+- Stopping the replayer triggers "no events for 3 min" alert in Slack (or the alert list).
+- Pipeline Health shows non-zero lag during a burst and recovery afterwards.
+- Every panel has a unit and a description; screenshot of each dashboard saved to `docs/img/`.
+
+---
+
+## Phase 8 — Hardening, documentation and demo ★
+**Goal:** a repo a hiring manager can clone, run and understand in 10 minutes.
+
+Tasks
+- [ ] 8.1 Run every failure drill in ARCHITECTURE §5; record steps and evidence in `docs/RUNBOOK.md`.
+- [ ] 8.2 Integration test script `tests/integration/e2e.sh`: up → submit → replay 3 min → assert counts in Kafka, InfluxDB, HDFS, HBase → down.
+- [ ] 8.3 `make demo`: one command that starts everything needed and replays a day with scenarios.
+- [ ] 8.4 README: pitch, architecture diagram (Mermaid or PNG), screenshots/GIF, quick start, tech table, design decisions (link ADRs), data credits (ODbL), limitations and "how this scales in production".
+- [ ] 8.5 Final review: remove dead code, check `.env.example`, versions, licenses, secrets scan (`gitleaks`).
+- [ ] 8.6 Optional: switch to `SOURCE_MODE=live` for a 24 h run; compare coverage % with the official archive the next day.
+
+Acceptance ★
+- Fresh clone on a clean machine → `cp .env.example .env` → `make demo` → dashboards alive in ≤ 15 min.
+- `tests/integration/e2e.sh` passes.
+- README renders correctly on GitHub with images.
+
+---
+
+## PROGRESS LOG
+<!-- Newest first. Format:
+### YYYY-MM-DD — <phase.task> <short title>
+- Done: …
+- Evidence: key command output lines
+- Issues / decisions: …
+- Next: …
+-->
+
+### 2026-12-14 — Plan created
+- Done: CLAUDE.md, docs/ARCHITECTURE.md, docs/IMPLEMENTATION_PLAN.md written.
+- Next: Phase 0, task 0.1 (ask host profile and API key tier).
