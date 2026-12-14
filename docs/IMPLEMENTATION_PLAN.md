@@ -14,8 +14,8 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (explain 
 **Goal:** a clean repo skeleton, pinned versions, a verified understanding of the data, and written decisions. No services yet.
 
 Tasks
-- [ ] 0.1 Ask me: OS (Windows/WSL2, macOS, Linux), RAM, CPU cores, free disk, whether I have an adsb.lol API key (and which tier). Record in `docs/RUNBOOK.md` → "Host profile".
-- [ ] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
+- [x] 0.1 Ask me: OS (Windows/WSL2, macOS, Linux), RAM, CPU cores, free disk, whether I have an adsb.lol API key (and which tier). Record in `docs/RUNBOOK.md` → "Host profile".
+- [x] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
 - [ ] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
 - [ ] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
 - [ ] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
@@ -185,6 +185,18 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-14 — 0.2 Repo skeleton
+- Done: full layout from CLAUDE.md §4 (empty dirs hold `.gitkeep`), `.editorconfig`, `.env.example` (all known variables, no-key API defaults: budget 450/day, poll 180 s), `Makefile` with every target from CLAUDE.md §8 as a stub that names its phase, `README.md` stub, `LICENSE` (MIT), `NOTICE` (adsb.lol ODbL 1.0 credit).
+- Evidence: `make help` lists 11 targets from WSL; `make up` → "not implemented yet (added in Phase 1)", exit 1; `git check-ignore` confirms `.env.example` is committed (allowed by `!.env.example`).
+- Issues / decisions: CLAUDE.md is intentionally git-ignored (owner's global ignore). Work happens on branch `phase-0/bootstrap`, merged to `main` by PR at the end of the phase.
+- Next: 0.3 VERSIONS.md.
+
+### 2026-12-14 — 0.1 Host profile
+- Done: host profile recorded in `docs/RUNBOOK.md` §1 plus one-time host setup in §2.
+- Evidence: 23.7 GB RAM, i7-1255U 10C/12T, C: 21 GB free, D: 181 GB free; Docker 29.9.3 on WSL2; Ubuntu has make 4.4.1, OpenJDK 17.0.21, Maven 3.9.12, Python 3.14.4.
+- Issues / decisions: **no adsb.lol API key** (500 req/day) → replay is the default, live only for smoke tests. WSL NAT networking had no outbound access → switched to `networkingMode=mirrored`. Still open on host: WSL memory 11 → 16 GB and Docker disk C: → D: (needed before Phase 1).
+- Next: 0.2 repo skeleton.
 
 ### 2026-12-14 — Plan created
 - Done: CLAUDE.md, docs/ARCHITECTURE.md, docs/IMPLEMENTATION_PLAN.md written.
