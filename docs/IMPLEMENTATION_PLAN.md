@@ -16,7 +16,7 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (explain 
 Tasks
 - [x] 0.1 Ask me: OS (Windows/WSL2, macOS, Linux), RAM, CPU cores, free disk, whether I have an adsb.lol API key (and which tier). Record in `docs/RUNBOOK.md` → "Host profile".
 - [x] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
-- [ ] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
+- [x] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
 - [ ] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
 - [ ] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
 - [ ] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
@@ -185,6 +185,16 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-14 — 0.3 VERSIONS.md approved
+- Done: owner approved D1–D6 as recommended (keep Flume 1.11.0; connector 5.1.0-2.2; Hadoop 3.4.3 with JDK 11 + 17; InfluxDB 2.7.12; Hive 4.1.0; Flink 2.2.2). VERSIONS.md status set to Approved; CLAUDE.md §2 connector version corrected.
+- Next: 0.4 adsb.lol API contract + ≤ 3 live calls as fixtures.
+
+### 2026-12-14 — 0.3 VERSIONS.md (draft)
+- Done: `docs/VERSIONS.md` with pinned versions, image tags, 5 compatibility matrices, JDK runtime map, decisions D1–D6, and open checks per phase.
+- Evidence: versions read from Maven Central metadata and release POMs, PyPI JSON and the Docker Hub tags API (all 21 image tags → HTTP 200). Key pins: Kafka 4.4.0, Flink 2.2.2 + Kafka connector 5.1.0-2.2, Hadoop 3.4.3, HBase 2.6.7-hadoop3, ZK 3.8.6, Hive 4.1.0, Spark 4.3.0, Airflow 3.4.1, InfluxDB 2.7.12.
+- Issues / decisions: (1) Flume dormant since 2024-10-10 → D1. (2) CLAUDE.md connector `4.0.x-2.0` is outdated for Flink 2.2 → 5.1.0-2.2. (3) Hadoop 3.4 daemons support JDK 8/11 only → JDK 11 daemons + JDK 17 for Flink/Spark YARN containers. (4) Hive 4.2 needs JDK 21 and Spark 4.3 supports a metastore ≤ 4.1.0 → Hive 4.1.0.
+- Next: owner approves D1–D6; then 0.4 (adsb.lol API contract).
 
 ### 2026-12-14 — 0.2 Repo skeleton
 - Done: full layout from CLAUDE.md §4 (empty dirs hold `.gitkeep`), `.editorconfig`, `.env.example` (all known variables, no-key API defaults: budget 450/day, poll 180 s), `Makefile` with every target from CLAUDE.md §8 as a stub that names its phase, `README.md` stub, `LICENSE` (MIT), `NOTICE` (adsb.lol ODbL 1.0 credit).
