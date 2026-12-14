@@ -1,4 +1,3 @@
-Set-Content -Path .gitignore -Encoding ascii -Value @'
 # Secrets
 .env
 *.env.local
@@ -35,4 +34,3 @@ logs/
 
 # Local Claude settings
 .claude/settings.local.json
-'@

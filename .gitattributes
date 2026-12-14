@@ -1,4 +1,3 @@
-Set-Content -Path .gitattributes -Encoding ascii -Value @'
 * text=auto eol=lf
 *.ps1 text eol=crlf
 *.cmd text eol=crlf
@@ -7,4 +6,3 @@ Set-Content -Path .gitattributes -Encoding ascii -Value @'
 *.jpg binary
 *.parquet binary
 *.gz binary
-'@
