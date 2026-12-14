@@ -1,0 +1,21 @@
+skyline-adsb-platform
+Copyright (c) 2026 Menna Allah
+
+The source code in this repository is licensed under the MIT License (see LICENSE).
+
+DATA
+----
+Aircraft position data is provided by adsb.lol (https://adsb.lol) and is made
+available under the Open Database License (ODbL) 1.0:
+https://opendatacommons.org/licenses/odbl/1-0/
+
+Data: adsb.lol (ODbL 1.0)
+
+Small samples of this data are included as test fixtures in tests/fixtures/.
+Any database derived from adsb.lol data and shared publicly must also be offered
+under the ODbL 1.0.
+
+REFERENCE DATA (downloaded by scripts, not committed)
+-----------------------------------------------------
+- Airports: OurAirports (https://ourairports.com/data/), public domain.
+- Country boundaries: Natural Earth (https://www.naturalearthdata.com/), public domain.
