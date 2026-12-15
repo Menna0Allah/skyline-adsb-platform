@@ -1,0 +1,51 @@
+# Demo incidents for `make replay SCENARIO=demo` (see ingestion/replayer/scenarios.py).
+# start_s = seconds after the replay starts (wall clock, independent of SPEED).
+# Hex codes 017ff1-017ff3 sit at the end of Egypt's ICAO block and do not appear in the
+# 2026-12-13 archive sample; callsigns start with DEMO so they are easy to spot on the map.
+interval_s: 5
+
+aircraft:
+  - kind: emergency_squawk          # -> critical alert (squawk 7700)
+    start_s: 120
+    hex: "017ff1"
+    flight: DEMO7700
+    registration: SU-DM1
+    aircraft_type: A320
+    lat: 28.40                       # over the Nile valley, heading north to Cairo
+    lon: 31.05
+    track_deg: 10
+    alt_ft: 36000
+    gs_kt: 450
+    squawk_after_s: 60
+    duration_s: 600
+
+  - kind: rapid_descent             # -> warning (baro_rate < -5000 fpm on 2 reports)
+    start_s: 300
+    hex: "017ff2"
+    flight: DEMODSC1
+    registration: SU-DM2
+    aircraft_type: B738
+    lat: 32.60                       # over the sea north of the Delta
+    lon: 30.20
+    track_deg: 150
+    alt_ft: 37000
+    gs_kt: 460
+    descend_after_s: 60
+    rate_fpm: -6000
+    level_off_ft: 17000
+    duration_s: 480
+
+  - kind: holding                   # -> info (>= 360 deg of turning within 6 min, level)
+    start_s: 480
+    hex: "017ff3"
+    flight: DEMOHLD1
+    registration: SU-DM3
+    aircraft_type: A21N
+    lat: 30.35                       # north-east of Cairo International (HECA)
+    lon: 31.65
+    track_deg: 230
+    alt_ft: 15000
+    gs_kt: 220
+    leg_s: 60
+    turn_dps: 3.0
+    duration_s: 720
