@@ -76,7 +76,7 @@ Tasks
 - [x] 3.1 Maven multi-module `streaming/` (common, sinks, realtime-job, archive-job), Java 17, shaded jars, spotless.
 - [x] 3.2 `streaming/common`: event POJO, JSON deserializer, schema validator, enrichment utilities (country polygon index, airport KD-tree or grid index, airline lookup, alt band, phase) with unit tests. Reference data loaded from `reference-data/` (download script, not committed).
 - [ ] 3.3 Realtime job operators: validate → DLQ side output, watermarks (60 s), dedupe (keyed state + TTL), enrich, sliding windows (1 min / 15 s), latest-position emitter, alert rules (§3.3 of ARCHITECTURE).
-- [ ] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
+- [x] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
 - [ ] 3.5 Kafka sink for `adsb.alerts` (exactly-once) and DLQ sink.
 - [ ] 3.6 Checkpointing: RocksDB, 60 s, exactly-once, HDFS path, retained on cancel. `make submit-realtime` builds and runs the job on YARN (application mode) from a `flink-client` container.
 - [ ] 3.7 InfluxDB 2.7 container + `influx-setup.sh` (org, buckets with retention, tokens into `.env`).
@@ -185,6 +185,16 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 3.4 Custom InfluxDB sink ✅ (real InfluxDB check comes with 3.7)
+- Done: `streaming/sinks` `influx/`: `InfluxSink<T>` (Sink V2, `PointConverter<T>`, 1 s processing-time flush timer, gauges), `BatchWriter` (Flink-free engine: batch 5,000 / 1 s, 1 batch in flight with backpressure, retries for 0/429/5xx with capped exponential backoff, drop + count 400/413/422, fail on 401/403/404, `flush` waits = at-least-once), `LineProtocol` builder, `InfluxSinkConfig` (token hidden in `toString`), `HttpInfluxWriteClient` (influxdb-client-java 8.0.0 blocking write API, precision ms). DATA_CONTRACTS §7. `download.sh` now prints repo-relative paths.
+- Reference data downloaded by the owner (2026-12-15) — sha256 below; `RealReferenceDataTest` 2/2 passed (Cairo → EGY, Troodos → CYP, near Ben Gurion → ISR, Mediterranean / Red Sea → water, HECA, LCLK, MSR → Egyptair); loading all three files takes ~2–7 s.
+  - `ne_50m_admin_0_countries.geojson` 3e458fc036ad0a66411f2c1e6cac49c5d7bfb81cb1123bc513b22511a2b7fdeb (3,083,490 B)
+  - `airports.csv` e6939b1ccde0e11bd577429408457b33a5cb874c51a09d78efebf0b3c6530fed (12,782,154 B)
+  - `airlines.dat` 39be1a432e8b04ebc12860c29281c974a9cb52169c82b2456a835d66ab1548a1 (396,896 B)
+- Evidence: `mvn -f streaming/pom.xml -B verify` → **BUILD SUCCESS**; `common` 75/75 (0 skipped), `sinks` **20/20** (`BatchWriterTest` 9: size batching, timer send, 3 retries with sleeps 0.5/1/2 s, retries exhausted → fail, 400 dropped, 401 fails next call, runtime error, in-flight backpressure; `LineProtocolTest` 5; `InfluxSinkConfigTest` 5; `InfluxSinkMiniClusterTest`: 23 elements, parallelism 2, batch 5 → 21 points written once, 2 skipped by the converter), `realtime-job` 1/1.
+- Issues / decisions: (1) Bad data is dropped (not retried, not fatal) so a few malformed points cannot stop the dashboards; it shows in `influxPointsDropped`. (2) Exactly-once is not needed: same series + timestamp overwrites. (3) `HttpInfluxWriteClient` is only exercised against a real server in 3.7.
+- Next: 3.3 realtime job operators (+ ADR-0010 dedupe option B), using the parser, enricher and this sink.
 
 ### 2026-12-15 — 3.2 `streaming/common`: event model, parser, validator, enrichment ✅
 - Done: `PositionEvent` + `EnrichedEvent` (Flink POJOs); `EventParser` (JSON → canonical schema v1 via networknt → `event_ts` window [now − 2 h, now + 5 min]; errors `parse_error` / `schema_violation` / `out_of_time_window` with the readable `hex` for the DLQ key); `EventIds` (same sha1 string as Python); `DlqRecord` (DATA_CONTRACTS §3.7); enrichment `CountryIndex` (Natural Earth GeoJSON, JTS STRtree + prepared geometry, holes and MultiPolygons), `AirportIndex` (OurAirports large/medium, 0.5° grid, 15 km), `AirlineLookup` (OpenFlights, active row wins), `AltBand`, `FlightPhase`, `Enricher`, `ReferenceData.load(dir)`. `reference-data/download.sh` + README + `make reference-data` (~16 MB; Natural Earth pinned to v5.1.2, 1:50m). DATA_CONTRACTS §6 (enrichment rules and tag values), RUNBOOK §3 (commands + Phase 3 prerequisites), NOTICE (OpenFlights ODbL).

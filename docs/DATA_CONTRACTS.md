@@ -449,3 +449,22 @@ InfluxDB tags and Grafana colors). Reference files: `reference-data/README.md` (
 
 Notes: 1:50m borders are accurate to a few km, so points on a coast can fall on either side (the 15 km airport
 radius is not affected). Natural Earth draws Northern Cyprus as its own admin-0 unit (`CYN`).
+
+---
+
+## 7. InfluxDB sink (`streaming/sinks` `influx/`, task 3.4)
+
+Custom Flink Sink V2 (there is no official connector). Generic: each job passes a `PointConverter<T>` that turns an
+element into one line-protocol point (`LineProtocol` builder; tags sorted, nulls/NaN left out, epoch-**ms** timestamps).
+
+| Aspect | Behaviour |
+|---|---|
+| Batching | buffer → send at **5,000 points** or every **1 s** (processing-time timer), whichever comes first |
+| Async | one background thread per sink instance; at most `maxInFlight` (default **1**) batches queued/in flight, then the task waits (backpressure) |
+| Retries | network error/timeout, **429**, **5xx** → retry up to **5** times, backoff 0.5 s × 2ⁿ capped at 30 s |
+| Bad data | **400 / 413 / 422** → batch dropped, counted in `influxPointsDropped`, logged; the job keeps running |
+| Fatal | 401, 403, 404 (bucket missing), retries used up, unexpected errors → the next `write`/`flush` throws → task restarts from the last checkpoint |
+| Guarantee | **at-least-once**: `flush` on every checkpoint waits for all batches. A re-sent point with the same measurement + tags + timestamp **overwrites** the old one in InfluxDB, so replays after a restart do not double-count (windows emit deterministic timestamps = window end) |
+| Metrics | `influxPointsWritten`, `influxPointsDropped`, `influxBatchesWritten`, `influxRetries`, `influxBufferedPoints`, `influxLastWriteMs` + Flink `numRecordsSend`, `numRecordsOutErrors` |
+| Config | `InfluxSinkConfig` (url, org, bucket, token, batch size, flush interval, in-flight, retries, backoff); the token is never printed |
+
