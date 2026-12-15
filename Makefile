@@ -26,7 +26,7 @@ endef
 
 .PHONY: help env-check build up down status topics hdfs-init smoke-core logs lint-infra \
         submit-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
-        test test-python test-java lint lint-python lint-java format format-python format-java demo
+        reference-data test test-python test-java lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -62,7 +62,7 @@ logs: env-check ## Follow logs: make logs [SERVICE=kafka]
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 
 lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compose file
-	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh \
+	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh reference-data/download.sh \
 	  infra/docker/hadoop/entrypoint.sh infra/docker/flume/*.sh
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) -s bash ingestion/flume/flume-env.sh
 	$(COMPOSE) config -q && echo "compose file: valid"
@@ -93,6 +93,9 @@ poll: env-check ## Live API poller, refuses unless SOURCE_MODE=live: make poll S
 
 ingest-check: env-check ## Compare spool line count with Kafka messages in adsb.positions.raw
 	@bash infra/scripts/ingest-check.sh
+
+reference-data: ## Download enrichment reference data (~16 MB, idempotent; FORCE=1 to refresh)
+	@bash reference-data/download.sh
 
 test: test-python test-java ## Run all unit tests (Python + Java)
 

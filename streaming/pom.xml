@@ -228,6 +228,11 @@
               --add-opens=java.base/java.nio=ALL-UNNAMED
               -Duser.timezone=UTC
             </argLine>
+            <systemPropertyVariables>
+              <!-- Every module sits at streaming/<module>/, so these resolve to the repo folders -->
+              <fixtures.dir>${project.basedir}/../../tests/fixtures</fixtures.dir>
+              <reference.data.dir>${project.basedir}/../../reference-data</reference.data.dir>
+            </systemPropertyVariables>
           </configuration>
         </plugin>
         <plugin>

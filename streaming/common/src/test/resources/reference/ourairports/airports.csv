@@ -1,0 +1,8 @@
+"id","ident","type","name","latitude_deg","longitude_deg","elevation_ft","continent","iso_country","iso_region","municipality","scheduled_service","icao_code","iata_code","gps_code","local_code","home_link","wikipedia_link","keywords"
+2142,"HECA","large_airport","Cairo International Airport",30.1219,31.4056,382,"AF","EG","EG-C","Cairo","yes","HECA","CAI","HECA","","","https://en.wikipedia.org/wiki/Cairo_International_Airport","Heliopolis"
+2133,"HEBA","medium_airport","Borg El Arab International Airport",30.9177,29.6964,177,"AF","EG","EG-ALX","Alexandria","yes","HEBA","HBE","HEBA","","","",""
+4211,"LCLK","large_airport","Larnaca International Airport",34.8751,33.6249,8,"AS","CY","CY-04","Larnaca","yes","LCLK","LCA","LCLK","","","",""
+9001,"EG-0001","small_airport","Downtown Test Strip",30.0500,31.2400,70,"AF","EG","EG-C","Cairo","no","","","","","","",""
+9002,"EG-0002","heliport","Test Heliport",30.0600,31.2500,70,"AF","EG","EG-C","Cairo","no","","","","","","",""
+9003,"EG-0003","medium_airport","Test ""Quoted"", Airfield",29.0000,30.0000,100,"AF","EG","EG-FYM","Faiyum","no","","","HEXX","","","",""
+9004,"XX-0004","medium_airport","Broken Coordinates",,,"0","AF","EG","EG-C","","no","","","","","","",""

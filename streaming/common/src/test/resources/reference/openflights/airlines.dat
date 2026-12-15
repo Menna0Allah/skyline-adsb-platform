@@ -1,0 +1,8 @@
+1,"Private flight",\N,"-","N/A","","","Y"
+324,"Egyptair",\N,"MS","MSR","EGYPTAIR","Egypt","Y"
+9999,"Old Egyptair Duplicate",\N,"","MSR","OLD","Egypt","N"
+100,"Inactive First",\N,"","AAA","AAA","Nowhere","N"
+101,"Active Second",\N,"","AAA","AAA","Nowhere","Y"
+102,"No ICAO",\N,"","\N","X","Nowhere","Y"
+104,"Air ""Quoted"", Inc",\N,"","QQQ","Q",\N,"Y"
+105,"Too Long Code",\N,"","ABCD","Q","Nowhere","Y"

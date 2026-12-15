@@ -23,6 +23,8 @@ data/
 *.parquet
 reference-data/**/*.csv
 reference-data/**/*.geojson
+reference-data/**/*.dat
+reference-data/**/*.part
 # Flume tarball downloaded by hand for the image build (RUNBOOK)
 infra/docker/flume/dist/
 
