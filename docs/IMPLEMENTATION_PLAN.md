@@ -54,12 +54,12 @@ Acceptance
 **Goal:** events flow from the replayer (and poller) through Flume into `adsb.positions.raw`.
 
 Tasks
-- [ ] 2.1 `ingestion/common`: pydantic event model v1, JSON Schema export, spool writer (append, fsync policy, hourly rotation), config loader, structured logging, Prometheus metrics endpoint.
-- [ ] 2.2 **Replayer**: reads traces for `--date`, filters region bbox, emits time-ordered events at `--speed` (×1..×60), `--loop`; **scenario injection** (`--scenario demo`) adds a 7700 squawk, a rapid descent and a holding pattern at known times.
-- [ ] 2.3 **Poller**: rotating query points from config, daily budget tracker (persists across restarts), `Retry-After` + backoff, quota metrics, computes `event_ts` from `now − seen_pos`.
-- [ ] 2.4 Flume agent image + `ingestion/flume/flume.conf` (Taildir → File channel → Kafka sink, key = `hex` via interceptor or header).
-- [ ] 2.5 Unit tests: mapping API→event and trace→event, budget logic, scenario injection (use fixtures, no network).
-- [ ] 2.6 `make replay DATE=… SPEED=…` and `make poll` targets.
+- [x] 2.1 `ingestion/common`: pydantic event model v1, JSON Schema export, spool writer (append, fsync policy, hourly rotation), config loader, structured logging, Prometheus metrics endpoint.
+- [x] 2.2 **Replayer**: reads traces for `--date`, filters region bbox, emits time-ordered events at `--speed` (×1..×60), `--loop`; **scenario injection** (`--scenario demo`) adds a 7700 squawk, a rapid descent and a holding pattern at known times.
+- [x] 2.3 **Poller**: rotating query points from config, daily budget tracker (persists across restarts), `Retry-After` + backoff, quota metrics, computes `event_ts` from `now − seen_pos`.
+- [x] 2.4 Flume agent image + `ingestion/flume/flume.conf` (Taildir → File channel → Kafka sink, key = `hex` via interceptor or header).
+- [x] 2.5 Unit tests: mapping API→event and trace→event, budget logic, scenario injection (use fixtures, no network).
+- [x] 2.6 `make replay DATE=… SPEED=…` and `make poll` targets.
 
 Acceptance
 - `make test` passes (ingestion tests ≥ 90% line coverage for mapping + budget modules).
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — Phase 2 ingestion (tasks 2.1–2.6) — acceptance 3/4 ✅, poller smoke test pending
+- Done: `ingestion/common` (pydantic model v1 = canonical JSON Schema, `event_id`, spool writer with hourly per-producer files + fsync policy + retention, env config, JSON logs, Prometheus metrics); **replayer** `prepare` (streams the split tar once, regional filter, hourly sorted sets, ADR-0009) and `run` (×1–×60, `--start`, `--loop`, `--duration-s`, demo scenarios merged in time order); **poller** (rotating circles, persisted rolling 24 h budget, `Retry-After`, backoff 1 s → 5 min, `User-Agent`, refuses unless `SOURCE_MODE=live`); **Flume** image (Temurin 11.0.33, SHA-512-checked tarball) + `flume.conf` (Taildir → File channel → Kafka, key = hex via `regex_extractor`); compose services `flume` (realtime + batch profiles), `replayer`, `replay-prepare`, `poller` (profile `tools`), volumes `spool`, `flume-data`, `poller-state`; Make targets `replay-prepare`, `replay`, `replay-stop`, `poll`, `ingest-check`, `test`, `lint`, `format`; 92 unit tests; docs (DATA_CONTRACTS §3.4 fix, §1.5 open issue, §5 spool/Flume; RUNBOOK §3, §4.3, §5.1; VERSIONS pins + Flume check; ADR-0009 proposed).
+- Evidence: `make test` → **92 passed**, coverage 97 % total, **100 %** for `api_mapping`, `trace_mapping`, `common/mapping`, `budget`; `make lint` + `make lint-infra` clean. Mapping reproduces the Phase 0 numbers (32,420 trace events, 1 violation; API 31/82/0 events, all valid) and the 4 valid example events byte for byte. `make replay-prepare` equivalent: 57,059 traces / 87.7 M rows → 1,525 aircraft / 615,664 rows in 274 s. `make up PROFILE=realtime` → **8/8 healthy**. Replay ×10, 5 min, `SCENARIO=demo`, Flume restarted + `kill -9` mid-run → `make ingest-check`: **Spool 31483 = Kafka 31483, difference 0**; records keyed by hex, 31,483 unique `event_id`s, 0 invalid, max replay lag 0.87 s.
+- Issues / decisions: (1) DATA_CONTRACTS §3.4's replay shift was only correct at ×1 (events would land in the future at ×10 and be DLQ'd) → `event_ts` follows the wall clock (ADR-0009, **needs owner approval**). (2) Live API: the same position via two circles gets `event_ts` 1 ms apart → different `event_id`s; open decision (DATA_CONTRACTS §1.5). (3) Flume 1.11: env vars are `${env:VAR}`; `flume-ng` forces `-Xmx20m` unless `conf/flume-env.sh` sets `JAVA_OPTS`. (4) Producers write invalid events too (counted); the DLQ is Flink's job. (5) The owner has no API key, so the poller acceptance item becomes "≤ 5 calls with no key", run only with the owner's OK.
+- Next: owner OK → `make poll SOURCE_MODE=live CALLS=5` (≤ 5 calls) and check Kafka; decide ADR-0009 and the 1 ms `event_id` issue; commit Phase 2; then Phase 3.
 
 ### 2026-12-15 — Phase 1 core infrastructure ✅ (tasks 1.1–1.7)
 - Done: `infra/docker-compose.yml` (core services without a profile, so they always start; `realtime`/`batch`/`monitoring` profiles reserved), custom Hadoop image `adsb/hadoop:3.4.3` (JDK 11 daemons + JDK 17 at `/opt/jdk-17`, one image for 4 roles), configs in `infra/config/hadoop/`, ZooKeeper 3.8.6, Kafka 4.4.0 KRaft, Postgres 17.12 with `metastore` + `airflow` DBs/users, scripts `create-topics.sh`, `init-hdfs.sh`, `postgres-init.sh`, `status.sh`, `smoke-core.sh`; Make targets `up`, `down`, `status`, `topics`, `hdfs-init`, `smoke-core`, `logs`, `lint-infra`. Docs: RUNBOOK §1–4 (host profile, start/stop, health checks, memory budget), DATA_CONTRACTS §4 (Kafka topics), ADR-0002 note on HDFS/YARN HA with ZooKeeper, VERSIONS checks.

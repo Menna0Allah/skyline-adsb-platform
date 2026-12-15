@@ -64,18 +64,31 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make logs SERVICE=kafka` | Follow one service's logs (omit `SERVICE` for all) |
 | `make lint-infra` | shellcheck on all scripts + compose file validation |
 | `make down` | Stops and removes **containers** of every profile. Data volumes are kept |
+| `make up PROFILE=realtime` | Core + **Flume** (later also InfluxDB, Grafana, HBase) |
+| `make replay-prepare DATE=2026-12-13` | One-off per archive day (~5 min, CPU): builds `data/replay/<date>-prod-0/` from `data/archive/` (ADR-0009) |
+| `make replay DATE=2026-12-13 SPEED=10` | Replays the prepared day into the spool. Options: `SCENARIO=demo` (7700, rapid descent, holding at +2/+5/+8 min), `START=08:00` (UTC time of day), `DURATION=300` (s), `LOOP=1`, `DETACH=1` (background; stop with `make replay-stop`) |
+| `make poll SOURCE_MODE=live CALLS=5` | Live adsb.lol poller (refuses unless `SOURCE_MODE=live`; counts every call against the persisted daily budget). **Ask the owner first** |
+| `make ingest-check` | Spool line count vs Kafka message count + Flume counters; exit 0 if they differ by ≤ 1 % |
+| `make test` / `make lint` / `make format` | Python unit tests with coverage / ruff + black check / auto-format, in the `adsb/ingestion-dev` image |
 
 **Profiles.** Core services (HDFS, YARN, ZooKeeper, Kafka, Postgres) have no profile, so they always start.
 `PROFILE=realtime|batch|monitoring` adds that group on top (Phases 2–7).
 
 **Data.** Everything lives in Docker named volumes (`adsb_namenode`, `adsb_datanode`, `adsb_nodemanager`,
-`adsb_zookeeper-data`, `adsb_zookeeper-datalog`, `adsb_kafka-data`, `adsb_postgres-data`) inside Docker's disk
+`adsb_zookeeper-data`, `adsb_zookeeper-datalog`, `adsb_kafka-data`, `adsb_postgres-data`, and since Phase 2
+`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`) inside Docker's disk
 on D:. `make down` keeps them. Deleting them (`docker compose … down -v`) **erases all platform data**:
 ask the owner first (CLAUDE.md §5).
 
 **First start.** The NameNode formats HDFS automatically when its volume is empty, and Postgres runs
 `infra/scripts/postgres-init.sh` once (creates the `metastore` and `airflow` databases and users). Neither happens
 again on later starts.
+
+**Phase 2 prerequisites (once).**
+- Flume tarball for the image build (87 MB; slow connection, so it is downloaded by hand, not in the build):
+  `curl.exe -L -o infra\docker\flume\dist\apache-flume-1.11.0-bin.tar.gz https://dlcdn.apache.org/flume/1.11.0/apache-flume-1.11.0-bin.tar.gz`
+  (the Dockerfile checks its SHA-512).
+- An archive day under `data/archive/<date>-prod-0/` (see DATA_CONTRACTS §2), then `make replay-prepare DATE=<date>`.
 
 ## 4. Health checks
 
@@ -124,6 +137,9 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | kafka | 1 GiB | 512 MB | 411 MiB |
 | postgres | 512 MiB | – | 21 MiB |
 | **core total** | **11.1 GiB max** | | **≈ 1.3 GiB idle** |
+| flume (realtime + batch) | 384 MiB | 192 MB | 152 MiB after a ×10 replay |
+| replayer / poller (one-off) | 256 MiB | – | small (streams hour files) |
+| replay-prepare (one-off) | 3 GiB | – | ≈ 300 MiB with 6 workers (2026-12-13) |
 
 How to read it:
 - **Daemons:** ≈ 5.1 GiB of limits. **YARN job pool:** 6 GiB (`YARN_NM_MEMORY_MB=6144`), used only while
@@ -136,4 +152,15 @@ How to read it:
 
 ## 5. Failure drills
 
-To be written in Phase 8 (see `docs/ARCHITECTURE.md` §5).
+The full set is written in Phase 8 (see `docs/ARCHITECTURE.md` §5). Drills already run:
+
+### 5.1 Flume restart and kill during a replay (Phase 2, 2026-12-15)
+
+1. `make up PROFILE=realtime`, `make topics` (empty `adsb.positions.raw`).
+2. `make replay DATE=2026-12-13 SPEED=10 START=08:00 DURATION=300 SCENARIO=demo DETACH=1`.
+3. After 2 min: `docker compose … restart flume`; after 3 min: `docker compose … kill -s KILL flume`, then `start flume`.
+4. When the replay has finished: `make ingest-check`.
+
+Result: `Spool: 31483 lines` · `Kafka: 31483 messages` · `Difference: 0 (0.000 %)`; consumer shows records keyed
+by hex. Why it holds: Taildir resumes from its position file, the File channel keeps accepted events on disk,
+and the idempotent Kafka producer avoids duplicates on retries.

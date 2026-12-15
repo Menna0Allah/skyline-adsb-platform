@@ -29,7 +29,7 @@ How versions were verified
 | Hive (standalone metastore) | ⚠️ **4.1.0** | `apache/hive:4.1.0` (JDK 17.0.12) | Not the newest: **4.2.x requires JDK 21**, and Spark 4.3's metastore client supports Hive **≤ 4.1.0**. Built against Hadoop 3.4.1 | [Hive downloads](https://hive.apache.org/general/downloads/), [Spark Hive tables](https://spark.apache.org/docs/latest/sql-data-sources-hive-tables.html) |
 | Spark (PySpark) | **4.3.0** | `apache/spark:4.3.0-scala2.13-java17-python3-ubuntu` (client) | Released 2026-10-30. Requires Java 17+. Built against Hadoop **3.5.0** client (see §3) | [Spark 4.3.0 release](https://spark.apache.org/releases/spark-release-4-3-0.html), [POM](https://repo1.maven.org/maven2/org/apache/spark/spark-parent_2.13/4.3.0/spark-parent_2.13-4.3.0.pom) |
 | Airflow | **3.4.1** | `apache/airflow:3.4.1-python3.12` | Python ≥ 3.11 | [PyPI apache-airflow](https://pypi.org/project/apache-airflow/) |
-| Flume | ⚠️ **1.11.0** | custom `infra/docker/flume` FROM `eclipse-temurin:11-jre-jammy` | **Project dormant since 2024-10-10**; last release Oct 2022. See §6 D1 | [flume.apache.org](https://flume.apache.org/), [POM](https://repo1.maven.org/maven2/org/apache/flume/flume-parent/1.11.0/flume-parent-1.11.0.pom) |
+| Flume | ⚠️ **1.11.0** | custom `infra/docker/flume` FROM `eclipse-temurin:11.0.33.1_1-jre-jammy` (tarball SHA-512 checked in the build) | **Project dormant since 2024-10-10**; last release Oct 2022. See §6 D1 | [flume.apache.org](https://flume.apache.org/), [POM](https://repo1.maven.org/maven2/org/apache/flume/flume-parent/1.11.0/flume-parent-1.11.0.pom) |
 | InfluxDB | **2.7.12** | `influxdb:2.7.12` | Matches CLAUDE.md. Newer 2.x lines exist (2.10.3); see §6 D4 | [InfluxDB v2 release notes](https://docs.influxdata.com/influxdb/v2/reference/release-notes/influxdb/) |
 | Postgres | **17.12** | `postgres:17.12` | Hive metastore DB + Airflow DB | [Docker Hub postgres](https://hub.docker.com/_/postgres) |
 | Grafana | **13.4.0** | `grafana/grafana:13.4.0` | Released 2026-12-08 | [Grafana releases](https://github.com/grafana/grafana/releases) |
@@ -47,13 +47,20 @@ How versions were verified
 | `hbase-client` | 2.6.7-hadoop3 | sinks (custom HBase sink) | [Maven](https://repo1.maven.org/maven2/org/apache/hbase/hbase-client/maven-metadata.xml) |
 | `influxdb-client-java` | 7.5.0 ⚠️ | sinks (custom InfluxDB sink) | [Maven](https://repo1.maven.org/maven2/com/influxdb/influxdb-client-java/maven-metadata.xml). 8.0.0 exists; its breaking changes are unchecked (re-evaluate in Phase 3) |
 | Python (containers) | **3.12** | poller, replayer, Airflow, PySpark | Airflow image tag; PySpark needs ≥ 3.11 |
+| Python base image | `python:3.12.16-slim-bookworm` | `infra/docker/ingestion` (runtime + dev targets) | [Docker Hub](https://hub.docker.com/_/python) |
+| `pydantic` / `pydantic-settings` | 2.14.4 / 2.16.4 | ingestion (event model, config) | [PyPI](https://pypi.org/project/pydantic/) |
+| `prometheus-client` | 0.26.0 | ingestion metrics | [PyPI](https://pypi.org/project/prometheus-client/) |
+| `requests` | 2.34.2 | poller | [PyPI](https://pypi.org/project/requests/) |
+| `PyYAML` | 6.0.5 | replayer scenarios | [PyPI](https://pypi.org/project/PyYAML/) |
+| `pytest` / `pytest-cov` / `jsonschema` | 9.2.0 / 7.1.0 / 4.26.0 | Python tests (dev image) | [PyPI](https://pypi.org/project/pytest/) |
+| `ruff` / `black` | 0.17.7 / 26.12.0 | Python lint + format (`make lint`) | [PyPI](https://pypi.org/project/ruff/) |
 | `pyspark` | 4.3.0 | batch/jobs (local tests) | [PyPI](https://pypi.org/project/pyspark/) |
 | `apache-airflow-providers-apache-spark` | 6.4.0 | dags | [PyPI](https://pypi.org/project/apache-airflow-providers-apache-spark/) (needs Airflow ≥ 2.11) |
 | `apache-airflow-providers-apache-hive` | 10.0.0 | dags | [PyPI](https://pypi.org/project/apache-airflow-providers-apache-hive/) |
 | `apache-airflow-providers-slack` | 9.11.1 | dags (failure callbacks) | [PyPI](https://pypi.org/project/apache-airflow-providers-slack/) |
 | `influxdb-client` (Python) | 1.50.0 | batch publish_kpis | [PyPI](https://pypi.org/project/influxdb-client/) |
 
-Tooling (ruff, black, pytest, pydantic, spotless, JUnit 5, Testcontainers) is pinned when first used in Phase 2/3.
+Python pins live in `ingestion/requirements*.txt` (Phase 2). Java tooling (spotless, JUnit 5, Testcontainers) is pinned in Phase 3.
 `shellcheck` **v0.11.0** (`koalaman/shellcheck:v0.11.0`, `make lint-infra`) since Phase 1.
 
 ---
@@ -97,7 +104,7 @@ Tooling (ruff, black, pytest, pydantic, spotless, JUnit 5, Testcontainers) is pi
 ### 3.5 Ingestion
 | Pair | Status | Evidence |
 |---|---|---|
-| ⚠️ Flume 1.11.0 Kafka sink (kafka-clients **2.7.2**) ↔ Kafka 4.4.0 | ⚠️ expected OK | 2.7.2 is above the Kafka 4 client baseline (2.1, KIP-896), so the protocol is supported. Flume is built for Java 8, so it runs on **JDK 11**. Verify with a smoke test in Phase 2 |
+| Flume 1.11.0 Kafka sink (kafka-clients **2.7.2**) ↔ Kafka 4.4.0 | ✅ verified 2026-12-15 | Idempotent producer, `acks=all`, lz4: 31,483 events replayed → 31,483 messages in `adsb.positions.raw`, through a graceful restart and a `kill -9` of Flume (RUNBOOK §5.1). Runs on **JDK 11.0.33**. Note: Flume 1.11 resolves env vars as `${env:VAR}`, and `bin/flume-ng` forces `-Xmx20m` unless `conf/flume-env.sh` sets `JAVA_OPTS` |
 
 ---
 
@@ -135,6 +142,6 @@ All six were approved as recommended. D1 is recorded in ADR-0003.
 - [x] Phase 1.2: Hadoop 3.4.3 image with JDK 17 side-by-side; a YARN container launched with `JAVA_HOME=/opt/jdk-17`.
   ✅ 2026-12-15: distributed-shell container printed `openjdk version "17.0.21.1"` while the daemons run on 11.0.28 (`make smoke-core`).
 - [ ] Phase 5 (moved from 1.5 with the owner's OK, 2026-12-15, to avoid a 1.6 GB image download before Hive is needed): Hive 4.1.0 `schematool -initSchema -dbType postgres` against Postgres 17.12. The `metastore` database and `hive` user already exist (Phase 1).
-- [ ] Phase 2: Flume 1.11.0 Kafka sink → Kafka 4.4.0 produce test.
+- [x] Phase 2: Flume 1.11.0 Kafka sink → Kafka 4.4.0 produce test (2026-12-15, see §3.5).
 - [ ] Phase 3: `influxdb-client-java` 7.5.0 vs 8.0.0.
 - [ ] Phase 6: Spark 4.3.0 on YARN 3.4.3 (SparkPi); Python version parity driver ↔ NodeManager; metastore 4.1.0 jars.

@@ -106,6 +106,7 @@ Fields not used in v1 (kept in the raw payload only): accuracy and integrity (`n
 | `flight` padded | trim; empty string → null |
 | `seen_pos` up to ~60 s | `event_ts = now - round(seen_pos × 1000)` (CLAUDE.md §7) |
 | **Overlapping query circles** | Both fixtures contained the same 31 aircraft. Rotating points **produces duplicates**; identical positions get the same `event_id` and are removed by dedupe (Flink keyed state) |
+| ⚠️ **Open (Phase 2):** same position, `event_ts` ±1 ms | `now − seen_pos` differs by **1 ms** between two responses for the same position (`4d2420`: …558322 vs …558321), so the two `event_id`s differ and dedupe misses the copy. Live mode only; replay is unaffected. Fix options for the owner: round live `event_ts` (e.g. to 100 ms or 1 s) before hashing, or dedupe in Flink on `(hex, lat, lon)` within a few seconds. Pinned by `test_overlapping_circles_currently_differ_by_one_ms` |
 
 ### 1.6 Coverage with no key
 
@@ -323,7 +324,7 @@ seen twice (overlapping API circles, or prod-0 + staging-0 archives) gets the sa
 | `baro_rate_fpm` | col 7 | only if flag `4` is **not** set; else `details.baro_rate` on that row, else null |
 | `source_type` | col 9 | |
 | `source_event_ts` | doc `timestamp` + col 0 | `round((timestamp + t_offset_s) × 1000)` (replayer only; Spark keeps it as `event_ts`) |
-| `event_ts` | | **replayer:** `source_event_ts + shift_ms`, where `shift_ms = replay_start_now − day_start` and rows are emitted at ×`REPLAY_SPEED` · **Spark official ingest:** the original time, no shift |
+| `event_ts` | | **replayer (ADR-0009):** `replay_start_wall + (source_event_ts − replay_start_source) / REPLAY_SPEED`, i.e. the wall-clock moment the row is due, so events stay inside Flink's time window at any speed (equals `source_event_ts + shift` at ×1) · **Spark official ingest:** the original time, no shift |
 | `source` | constant | `replay` (replayer). Spark official rows are not events on Kafka; they are written straight to `/data/raw/official/` |
 
 ### 3.5 Validation against real data (task 0.6 evidence)
@@ -396,3 +397,35 @@ Settings on every topic: `cleanup.policy=delete`, `compression.type=producer`, `
 | `transaction.max.timeout.ms` | 3600000 (1 h) | Flink's exactly-once Kafka sink (alerts) uses transactions up to 1 h; the broker default (15 min) would reject them |
 | `offsets.topic.replication.factor`, `transaction.state.log.*` | 1 | single broker |
 | Listeners | `kafka:9092` (containers), `localhost:29092` (host tools) | |
+
+## 5. Spool files and Flume (Phase 2)
+
+### 5.1 Spool files
+
+| Item | Value |
+|---|---|
+| Location | `$SPOOL_DIR` = `/var/spool/adsb` on the Docker volume `spool`, shared by the producers and Flume |
+| Name | `<producer>-YYYYMMDD-HH.ndjson`: `replay-…` (replayer), `live-…` (poller). Each producer writes only its own files |
+| Rotation | one file per producer per **UTC wall-clock hour** (write time, not `event_ts`) |
+| Line | one position event v1 (§3) as compact JSON, fields in schema order, `\n`-terminated. A line is written whole in one `write` and flushed per batch, so Flume never reads half a line |
+| Durability | `fsync` at most every `SPOOL_FSYNC_INTERVAL_S` (1 s) |
+| Retention | files whose hour ended more than `SPOOL_RETENTION_H` (24 h) ago are deleted by their producer at the next rotation |
+| Invalid events | **written anyway** and counted (`adsb_ingest_events_invalid_total`). Flink owns DLQ routing (§3.7) |
+| Dropped | API aircraft without any position → not written, counted as `adsb_ingest_events_dropped_total{reason="no_position"}` |
+
+### 5.2 Flume agent `a1` (`ingestion/flume/flume.conf`)
+
+| Part | Setting |
+|---|---|
+| Source | `TAILDIR` on `/var/spool/adsb/[a-z]+-[0-9]{8}-[0-9]{2}\.ndjson`, batch 500, position file `/var/lib/flume/taildir_position.json` (volume `flume-data`) |
+| Kafka key | `regex_extractor` interceptor copies `"hex":"…"` from the line into header `key`; the Kafka sink uses it as the record key → `key = hex` |
+| Channel | File channel on `flume-data` (capacity 1,000,000 events) |
+| Sink | Kafka sink → `${env:KAFKA_TOPIC_RAW}`, raw line as value (`useFlumeEventFormat=false`), `acks=all`, idempotence on, lz4, `linger.ms=50`, topic override off |
+| Delivery | at-least-once by design (Taildir commits its position after the channel accepts a batch). Measured: 0 duplicates and 0 losses through restart and `kill -9` (RUNBOOK §5.1); any duplicate would still be removed by `event_id` dedupe in Flink |
+| Metrics | HTTP JSON on `:34545/metrics` (`SOURCE.spool`, `CHANNEL.disk`, `SINK.kafka`) |
+
+### 5.3 Replay sets (`data/replay/<date>-<instance>/`, ADR-0009)
+
+`manifest.json` (counts, bbox, `day_start_ms`, rows per hour) + `hour-HH.ndjson.gz`: event templates (an event
+without `event_ts`, `ingest_ts`, `event_id`) sorted by `(source_event_ts, hex)`. Built by `make replay-prepare`.
+2026-12-13 prod-0: 57,059 traces / 87.7 M rows → **1,525 aircraft / 615,664 rows** in `REGION_BBOX`, 21 MB.
