@@ -106,7 +106,7 @@ Fields not used in v1 (kept in the raw payload only): accuracy and integrity (`n
 | `flight` padded | trim; empty string → null |
 | `seen_pos` up to ~60 s | `event_ts = now - round(seen_pos × 1000)` (CLAUDE.md §7) |
 | **Overlapping query circles** | Both fixtures contained the same 31 aircraft. Rotating points **produces duplicates**; identical positions get the same `event_id` and are removed by dedupe (Flink keyed state) |
-| ⚠️ **Open (Phase 2):** same position, `event_ts` ±1 ms | `now − seen_pos` differs by **1 ms** between two responses for the same position (`4d2420`: …558322 vs …558321), so the two `event_id`s differ and dedupe misses the copy. Live mode only; replay is unaffected. Fix options for the owner: round live `event_ts` (e.g. to 100 ms or 1 s) before hashing, or dedupe in Flink on `(hex, lat, lon)` within a few seconds. Pinned by `test_overlapping_circles_currently_differ_by_one_ms` |
+| **Decided 2026-12-15 (option B):** same position, `event_ts` ±1 ms | `now − seen_pos` differs by **1 ms** between two responses for the same position (`4d2420`: …558322 vs …558321), so the two `event_id`s differ and dedupe misses the copy. Live mode only; replay is unaffected. Options were: (A) round live `event_ts` before hashing, or (B) a second dedupe rule in Flink. **Owner chose B:** the Flink dedupe (per `hex`) also drops an event whose lat/lon equal the last kept event's and whose `event_ts` is within 2 s of it (task 3.3, ADR-0010). `event_id` and the producers stay unchanged. Pinned by `test_overlapping_circles_currently_differ_by_one_ms` |
 
 ### 1.6 Coverage with no key
 

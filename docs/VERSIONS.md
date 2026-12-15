@@ -45,7 +45,10 @@ How versions were verified
 | `flink-connector-kafka` | 5.1.0-2.2 | realtime-job, archive-job | see §1 |
 | `flink-parquet` | 2.2.2 | archive-job | [Maven](https://repo1.maven.org/maven2/org/apache/flink/flink-parquet/maven-metadata.xml) |
 | `hbase-client` | 2.6.7-hadoop3 | sinks (custom HBase sink) | [Maven](https://repo1.maven.org/maven2/org/apache/hbase/hbase-client/maven-metadata.xml) |
-| `influxdb-client-java` | 7.5.0 ⚠️ | sinks (custom InfluxDB sink) | [Maven](https://repo1.maven.org/maven2/com/influxdb/influxdb-client-java/maven-metadata.xml). 8.0.0 exists; its breaking changes are unchecked (re-evaluate in Phase 3) |
+| `influxdb-client-java` | **8.0.0** | sinks (custom InfluxDB sink) | [Maven](https://repo1.maven.org/maven2/com/influxdb/influxdb-client-java/maven-metadata.xml). Phase 3 check: the only breaking change in 8.0.0 is the separate Spring module (Spring Boot 4); the core client API is unchanged ([CHANGELOG](https://github.com/influxdata/influxdb-client-java/blob/master/CHANGELOG.md)) |
+| `jackson-databind` | 2.23.1 | common (event JSON parsing) | [Maven](https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-databind/maven-metadata.xml) |
+| `json-schema-validator` (networknt) | 1.5.9 | common (validates events against the canonical schema, draft 2020-12) | [Maven](https://repo1.maven.org/maven2/com/networknt/json-schema-validator/maven-metadata.xml). 2.x/3.x exist with a new API; 1.5 is the mature line |
+| `jts-core` | 1.20.0 | common (country point-in-polygon) | [Maven](https://repo1.maven.org/maven2/org/locationtech/jts/jts-core/maven-metadata.xml) |
 | Python (containers) | **3.12** | poller, replayer, Airflow, PySpark | Airflow image tag; PySpark needs ≥ 3.11 |
 | Python base image | `python:3.12.16-slim-bookworm` | `infra/docker/ingestion` (runtime + dev targets) | [Docker Hub](https://hub.docker.com/_/python) |
 | `pydantic` / `pydantic-settings` | 2.14.4 / 2.16.4 | ingestion (event model, config) | [PyPI](https://pypi.org/project/pydantic/) |
@@ -60,7 +63,21 @@ How versions were verified
 | `apache-airflow-providers-slack` | 9.11.1 | dags (failure callbacks) | [PyPI](https://pypi.org/project/apache-airflow-providers-slack/) |
 | `influxdb-client` (Python) | 1.50.0 | batch publish_kpis | [PyPI](https://pypi.org/project/influxdb-client/) |
 
-Python pins live in `ingestion/requirements*.txt` (Phase 2). Java tooling (spotless, JUnit 5, Testcontainers) is pinned in Phase 3.
+Python pins live in `ingestion/requirements*.txt` (Phase 2). Java pins live in `streaming/pom.xml` (Phase 3).
+
+**Java build tooling** (all from Maven Central metadata, 2026-12-15; latest stable at that date):
+
+| Tool | Version | Note |
+|---|---|---|
+| JUnit Jupiter (BOM) | 5.14.5 | CLAUDE.md asks for JUnit 5 (6.x exists) |
+| AssertJ | 3.27.7 | |
+| `flink-test-utils` / `flink-test-utils-junit` | 2.2.2 | `MiniClusterExtension` |
+| log4j (tests only) | 2.25.3 | same version as `flink:2.2.2-java17` `lib/` |
+| maven-compiler / surefire / shade / enforcer / resources | 3.16.0 / 3.7.0 / 3.6.2 / 3.7.0 / 3.5.0 | |
+| spotless-maven-plugin + google-java-format | 3.12.0 + 1.37.0 | AOSP style (4 spaces, matches `.editorconfig`) |
+| Testcontainers | not used yet | added only if a Kafka integration test needs it |
+
+What the Flink distribution already ships (checked inside `flink:2.2.2-java17`, `lib/flink-dist-2.2.2.jar`): `flink-connector-base` and the RocksDB state backend, so both are `provided`; the Kafka connector is **not** in `lib/` and is bundled into the job jar.
 `shellcheck` **v0.11.0** (`koalaman/shellcheck:v0.11.0`, `make lint-infra`) since Phase 1.
 
 ---
@@ -143,5 +160,5 @@ All six were approved as recommended. D1 is recorded in ADR-0003.
   ✅ 2026-12-15: distributed-shell container printed `openjdk version "17.0.21.1"` while the daemons run on 11.0.28 (`make smoke-core`).
 - [ ] Phase 5 (moved from 1.5 with the owner's OK, 2026-12-15, to avoid a 1.6 GB image download before Hive is needed): Hive 4.1.0 `schematool -initSchema -dbType postgres` against Postgres 17.12. The `metastore` database and `hive` user already exist (Phase 1).
 - [x] Phase 2: Flume 1.11.0 Kafka sink → Kafka 4.4.0 produce test (2026-12-15, see §3.5).
-- [ ] Phase 3: `influxdb-client-java` 7.5.0 vs 8.0.0.
+- [x] Phase 3: `influxdb-client-java` 7.5.0 vs 8.0.0 → **8.0.0** (2026-12-15, only the Spring module broke).
 - [ ] Phase 6: Spark 4.3.0 on YARN 3.4.3 (SparkPi); Python version parity driver ↔ NodeManager; metastore 4.1.0 jars.

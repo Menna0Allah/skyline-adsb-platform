@@ -73,7 +73,7 @@ Acceptance
 **Goal:** live metrics in InfluxDB and a first working Grafana Live Airspace dashboard.
 
 Tasks
-- [ ] 3.1 Maven multi-module `streaming/` (common, sinks, realtime-job, archive-job), Java 17, shaded jars, spotless.
+- [x] 3.1 Maven multi-module `streaming/` (common, sinks, realtime-job, archive-job), Java 17, shaded jars, spotless.
 - [ ] 3.2 `streaming/common`: event POJO, JSON deserializer, schema validator, enrichment utilities (country polygon index, airport KD-tree or grid index, airline lookup, alt band, phase) with unit tests. Reference data loaded from `reference-data/` (download script, not committed).
 - [ ] 3.3 Realtime job operators: validate → DLQ side output, watermarks (60 s), dedupe (keyed state + TTL), enrich, sliding windows (1 min / 15 s), latest-position emitter, alert rules (§3.3 of ARCHITECTURE).
 - [ ] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
@@ -185,6 +185,13 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 3.1 Maven multi-module `streaming/` ✅
+- Done: parent `streaming/pom.xml` (groupId `skyline.adsb`, Java 17 `release`, every version pinned once, Jackson BOM, enforcer JDK 17 + Maven ≥ 3.9, spotless = google-java-format 1.37.0 AOSP checked at `verify`, shade config) + modules `common` (copies the canonical schema from `ingestion/common/schemas/` into the jar; `EventSchema`), `sinks` (empty package), `realtime-job` (skeleton `RealtimeJob`, MiniCluster smoke test), `archive-job` (skeleton, Phase 5). Make targets `test-java`, `lint-java`, `format-java`; `test`/`lint`/`format` now cover Python and Java. VERSIONS.md: Java pins + tooling table; `influxdb-client-java` check closed → 8.0.0.
+- Decision: owner chose **option B** for the 1 ms `event_id` issue (Flink dedupe also drops same hex + same lat/lon within 2 s); DATA_CONTRACTS §1.5 updated, ADR-0010 comes with task 3.3.
+- Evidence: `mvn -f streaming/pom.xml -B verify` → Reactor 5/5 SUCCESS, **BUILD SUCCESS**; `EventSchemaTest` 1/1, `MiniClusterSmokeTest` 1/1 (MiniCluster on JDK 17 in ~16 s). Checked inside `flink:2.2.2-java17`: `flink-dist` already contains `flink-connector-base` and the RocksDB backend → `provided`. Shaded `realtime-job` jar 34 MB contains the schema, `KafkaSource`, `KafkaProducer` (kafka-clients 4.2.0), `InfluxDBClient`; no Flink core classes.
+- Issues: the first jar mixed jackson-core 2.22.4 (via the Kafka connector) with jackson-databind 2.23.1 → fixed by importing `jackson-bom` 2.23.1. The remaining shade "1 overlapping resource" warning is `META-INF/MANIFEST.MF` (expected).
+- Next: 3.2 `streaming/common` (event POJO, parser, validator, enrichment) + `reference-data/download.sh`.
 
 ### 2026-12-15 — ADR-0009 approved
 - Done: owner approved ADR-0009 (replay from a prepared regional set; replayed `event_ts` follows the wall clock). Status set to Accepted in the ADR and the index.
