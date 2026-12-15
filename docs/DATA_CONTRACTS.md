@@ -271,7 +271,7 @@ No emergency squawks (7500/7600/7700) were in the sampled slice. Emergency test 
 | `source` | string | ✅ | `live` \| `replay` \| `receiver` |
 | `source_event_ts` | int \| null | | replay only: original archive time (epoch ms) ➕ |
 
-➕ = added beyond the CLAUDE.md §7 field list (owner approval requested in the 0.6 log entry):
+➕ = added beyond the original CLAUDE.md §7 field list, **approved by the owner on 2026-12-15**:
 - `db_flags`: the realtime job counts **military** aircraft (ARCHITECTURE §3.3 step 6), which needs the military bit.
 - `source_event_ts`: the replayer shifts timestamps to "now" (ARCHITECTURE §3.1). Keeping the original time lets
   replayed data be traced back to its archive row and lets Spark tell replayed data apart.

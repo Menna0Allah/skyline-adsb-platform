@@ -189,7 +189,7 @@ Acceptance ★
 ### 2026-12-15 — 0.6 Event schema v1 + mappings
 - Done: canonical JSON Schema `ingestion/common/schemas/position_event.v1.schema.json` (draft 2020-12, strict), `DATA_CONTRACTS.md` §3 (field table, `event_id` canonical string, API → event and trace → event mappings, replay time shift, DLQ envelope), example events in `tests/fixtures/events/` (4 valid, 8 invalid).
 - Evidence: a prototype mapper ran on every fixture record and validated each event with jsonschema 4.19.2: API 113 events → 0 violations; traces 32,420 events → 1 violation (gs 807.9 kt, a one-sample spike = correct DLQ case); 0 duplicate event_ids; callsign known on 99.9 % of trace rows thanks to carry-forward. Each invalid example fails for its stated reason.
-- Issues / decisions: two optional fields beyond CLAUDE.md §7, **pending owner approval**: `db_flags` (needed for the military count) and `source_event_ts` (original archive time of replayed events). The `event_ts` time-window check stays a runtime rule in Flink (clock-dependent).
+- Issues / decisions: two optional fields beyond CLAUDE.md §7, **approved by the owner 2026-12-15**: `db_flags` (needed for the military count) and `source_event_ts` (original archive time of replayed events). The `event_ts` time-window check stays a runtime rule in Flink (clock-dependent).
 - Next: 0.7 ADR-0001 … ADR-0008.
 
 ### 2026-12-15 — 0.5 Archive trace format
