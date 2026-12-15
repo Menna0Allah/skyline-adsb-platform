@@ -18,7 +18,7 @@ Tasks
 - [x] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
 - [x] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
 - [x] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
-- [ ] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
+- [x] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
 - [ ] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
 - [ ] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
 
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 0.5 Archive trace format
+- Done: `docs/DATA_CONTRACTS.md` §2 (releases, tar layout, trace document, 14-column row format, replayer/Spark rules). 20 region traces in `tests/fixtures/traces/` (1.08 MB; fixtures total 1.2 MB < 5 MB).
+- Evidence: a full prod-0 day is 3.2–3.8 GB (> 2 GB), so instead of downloading a whole day I walked the tar headers with HTTP Range requests and downloaded only 150 MB starting at the first trace (byte 767,173,632 of `v2026.12.13-…-prod-0.tar.aa`): 3,576 traces, 5.5 M rows, all rows length 14, all files gzip.
+- Issues / decisions: (1) `v2026.12.10-…-staging-0` (302 MB, downloaded first) had **no trace files**, so the batch sensor must validate content, not just existence. (2) Instances are `prod-0`, `staging-0`, `mlatonly-0` (no `prod-1`); CLAUDE.md §3 corrected. (3) Heatmaps (~730 MB) come before traces in the tar. (4) Callsign/squawk appear only in sparse `details` objects, so the replayer must carry them forward. (5) No emergency squawks in the sample, so alert tests will use synthetic scenarios.
+- Next: 0.6 event schema v1 + field mappings.
 
 ### 2026-12-14 — 0.4 adsb.lol API contract
 - Done: `docs/DATA_CONTRACTS.md` §1 (endpoints, quota windows, 429 behavior, response + aircraft fields, parser edge cases, coverage analysis) from the OpenAPI 3.1 spec at `/api/openapi.json` (v0.0.2). 3 fixtures in `tests/fixtures/api/` (77 KB).

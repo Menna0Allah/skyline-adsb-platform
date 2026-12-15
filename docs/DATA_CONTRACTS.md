@@ -6,7 +6,7 @@ the event schema, Kafka topics, HDFS/Hive tables, HBase tables and InfluxDB buck
 | Section | Filled in |
 |---|---|
 | 1. adsb.lol live API | Phase 0, task 0.4 ✅ |
-| 2. adsb.lol archive traces | Phase 0, task 0.5 |
+| 2. adsb.lol archive traces | Phase 0, task 0.5 ✅ |
 | 3. Position event v1 + field mappings | Phase 0, task 0.6 |
 | 4. Kafka topics | Phase 1 (summary in CLAUDE.md §7) |
 | 5. HDFS / Hive, HBase, InfluxDB | Phases 3–6 |
@@ -132,7 +132,106 @@ Total size: 77 KB. Tests read these files and **never** call the live API (CLAUD
 
 ## 2. adsb.lol archive traces
 
-To be written in task 0.5.
+Source: GitHub releases of `adsblol/globe_history_<YEAR>` (e.g. `globe_history_2026`). Produced by **readsb**
+(`version` field, e.g. `readsb 3.16.15`). Trace format reference: [readsb README-json.md](https://github.com/wiedehopf/readsb/blob/dev/README-json.md).
+Inspected 2026-12-14/15 from `v2026.12.13-planes-readsb-prod-0`.
+
+### 2.1 Releases
+
+| Item | Observed |
+|---|---|
+| Release tag | `v<YYYY.MM.DD>-planes-readsb-<instance>`, published the next day (prod-0 at ~03:30 UTC; staging later) |
+| Instances | ⚠️ **`prod-0`, `staging-0`, `mlatonly-0`**. CLAUDE.md §3 lists `prod-0, prod-1, staging-0`, but `prod-1` was not seen in Dec 2026. `mlatonly-0` contains MLAT positions only |
+| Size | prod-0 ≈ **3.2–3.8 GB/day**, staging-0 ≈ 1–3.4 GB, mlatonly-0 ≈ 1 GB |
+| Split | Assets > 2 GB are split: `….tar.aa` (exactly 2,000 MB) + `….tar.ab`. Join them with `cat a b > day.tar`. Single-part days use `….tar` |
+| ⚠️ Incomplete releases | `v2026.12.10-…-staging-0` (302 MB) has the `traces/` directories but **zero trace files** (only heatmaps + ACAS). **Existence of a release ≠ usable data**: the Airflow sensor/ingest must check the trace count |
+| Licenses | `LICENSE-ODbL.txt` (database), `LICENSE-cc0.txt` (feeder contributions), `README.txt` |
+
+### 2.2 Tar layout (order matters)
+
+```
+./heatmap/NN.bin.ttf          ~48 files, ~730 MB   ← FIRST in the tar (map heatmaps, not used)
+./acas/acas.{json,csv}.gz      collision-avoidance (RA) events, not used in v1
+./LICENSE-cc0.txt
+./traces/<xx>/trace_full_<hex>.json   one file per aircraft per day; <xx> = last 2 hex chars of <hex>
+./README.txt, ./LICENSE-ODbL.txt
+```
+
+- In prod-0 2026-12-13 the first trace file starts at byte **767,173,632** of `.tar.aa`.
+- `trace_full_*.json` files are **gzip-compressed despite the `.json` extension** (3,576 / 3,576 checked).
+- Density: 150 MB of the traces section held 3,576 aircraft, so a full day is ~60k aircraft worldwide. Only
+  **~1.9 %** (68 / 3,576) had ≥ 20 points inside `REGION_BBOX`, so the regional filter shrinks a day by ~50×.
+
+### 2.3 Trace document
+
+| Key | Type | Meaning | Present |
+|---|---|---|---|
+| `icao` | string | Hex address (same as API `hex`) | 100% |
+| `timestamp` | float, **Unix seconds** | Base time of the day: **00:00:00 UTC** of the release date (all files: `1797120000.0` = 2026-12-13) | 100% |
+| `trace` | array of rows | Positions, time-ordered | 100% |
+| `r`, `t`, `desc` | string | Registration, ICAO type, type description | 88% / 86% / 80% |
+| `dbFlags` | int | `1` military, `2` interesting, `4` PIA, `8` LADD | 88% |
+| `ownOp`, `year` | string | Owner/operator, build year | 48% / 44% |
+| `noRegData` | bool | No registry data for this hex | 12% |
+| `version` | string | readsb version that wrote the file | 100% |
+
+### 2.4 Trace row (array of **14** positional values; 5.5 M rows checked, all length 14)
+
+| Idx | Field | Type | Notes |
+|---|---|---|---|
+| 0 | `t_offset_s` | float | Seconds after `timestamp` → `event_ts = (timestamp + t_offset_s) × 1000` |
+| 1 | `lat` | float | |
+| 2 | `lon` | float | |
+| 3 | `alt` | int \| `"ground"` \| null | Feet. `"ground"` in 13% of rows, null in 0.04%. Barometric unless flag 8 |
+| 4 | `gs` | float \| null | Knots |
+| 5 | `track` | float \| null | Degrees |
+| 6 | `flags` | int bitfield | `1` stale position (no position for 20 s before this one) · `2` **start of a new leg** (landing/take-off split) · `4` vertical rate is geometric · `8` altitude is geometric |
+| 7 | `vert_rate` | int \| null | ft/min. Barometric unless flag 4 |
+| 8 | `details` | object \| null | **Only on ~25% of rows** (when something changed). Same keys as the API aircraft object: `flight`, `squawk`, `emergency`, `category`, `track`, `alt_geom`, `baro_rate`, `nav_*`, … |
+| 9 | `source_type` | string | `adsb_icao` 94.5%, `adsb_icao_nt`, `adsr_icao`, `mlat` 1.2%, `tisb_*`, `adsb_other`, `adsr_other` |
+| 10 | `alt_geom` | int \| null | Feet |
+| 11 | `geom_rate` | int \| null | ft/min |
+| 12 | `ias` | int \| null | Knots |
+| 13 | `roll` | float \| null | Degrees |
+
+Example (Cessna 208, `a0a7e4`):
+```json
+[26.54, 39.082233, -108.592224, 7425, 128.4, 343.3, 4, 320,
+ {"type": "adsb_icao", "flight": "N141RF  ", "squawk": "1200", "emergency": "none", "category": "A1", ...},
+ "adsb_icao", 7400, 320, null, null]
+```
+
+### 2.5 Rules for the replayer and Spark `ingest_official`
+
+| Case | Rule |
+|---|---|
+| Callsign / squawk / emergency / category | Only in `details` (col 8), on some rows. **Carry the last seen value forward** per aircraft until a new `details` row changes it |
+| `alt == "ground"` | `on_ground = true`, `alt_baro_ft = 0` |
+| `alt == null` | keep the position, `alt_baro_ft = null` (the validation range applies only to non-null values) |
+| flag `1` (stale) | keep, but mark it. The Spark `clean` step may drop stale rows |
+| flag `2` (new leg) | a hint for `build_flights` (sessionization), alongside the 20-min gap rule |
+| flags `4` / `8` | `baro_rate_fpm` = col 7 only if flag 4 is **not** set; otherwise use `details.baro_rate` or null |
+| Region | filter rows by `REGION_BBOX` **after** decompression. Keep an aircraft only if it has ≥ 1 row inside |
+| Duplicates across instances | the same day exists in prod-0 and staging-0 (and partially in mlatonly-0). Deduplicate on `event_id` (CLAUDE.md §7). Prefer prod-0 |
+| Incomplete release | if a release has < 1,000 trace files (proposed threshold; a normal day has ~60k), treat it as missing (sensor keeps waiting / DAG fails with an alert) |
+| Large files | stream the tar (`tar` / Python `tarfile` in stream mode); never extract the 3+ GB day to disk in full |
+
+### 2.6 Fixtures (`tests/fixtures/traces/`)
+
+20 `trace_full_<hex>.json` files (still gzip-compressed, exactly as in the archive), **1.08 MB** total, chosen
+from `v2026.12.13-planes-readsb-prod-0` for variety:
+
+| Kind | Hex (registration, type) |
+|---|---|
+| Egyptian airliners (SU-) | `010290` (SU-NMN A321), `010146` (SU-GDZ B738), `010246` (SU-GFV A21N, 388 ground rows), `010109`, `01022b`, `010209`, `0101b9`, `01025e` (B789) |
+| Military (`dbFlags & 1`) | `74358c` (PC21) |
+| LADD-flagged (`dbFlags & 8`) | `4bcdb9` (TC-SMY E35L) |
+| Regional + ground movements | `739546` (4X-CMA), `739603` (4X-IHD AT76) |
+| International long-haul / other | `710103` (HZ-AK74 B77L), `06a12b` (A7-ANO A35K), `3c6709` (D-AIXI A359), `40768c` (G-UZME), `46a5e4` (SX-IOD), `744831` (JY-RAQ), `683274` (UP-B3727) |
+| No registry data | `5004e4` (empty `r`, no `t`) |
+
+No emergency squawks (7500/7600/7700) were in the sampled slice. Emergency test cases will be **synthetic**
+(replayer scenario injection, ARCHITECTURE §3.1).
 
 ## 3. Position event v1 and field mappings
 
