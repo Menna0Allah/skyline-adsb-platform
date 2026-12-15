@@ -364,6 +364,27 @@ Invalid events are wrapped, never changed:
 `error_reason` ∈ `parse_error` (not JSON) · `schema_violation` · `out_of_time_window` · `no_position`.
 `stage` ∈ `poller` · `replayer` · `flink-realtime` · `flink-archive`. Kafka key = `hex` when it can be read, else null.
 
+### 3.8 Alert record (`adsb.alerts`, task 3.5)
+
+Written by Flink job 1, **exactly-once** (Kafka transactions committed on each checkpoint, so a record becomes
+visible up to ~60 s after the alert; read with `isolation.level=read_committed`). Kafka key = `hex`, record
+timestamp = `event_ts`.
+
+```json
+{ "alert_version": 1, "alert_id": "<sha1 of type|hex|event_ts>", "type": "squawk_7700", "severity": "critical",
+  "hex": "017ff1", "flight": "DEMO7700", "lat": 28.4, "lon": 31.05, "alt_ft": 36000, "squawk": "7700",
+  "country": "EGY", "event_ts": 1797300000000, "message": "squawk 7700 (general emergency)" }
+```
+
+| `type` | `severity` | Fires when (ARCHITECTURE §3.3 step 7) |
+|---|---|---|
+| `squawk_7500` / `squawk_7600` / `squawk_7700` | critical | squawk becomes an emergency code; once per episode (again only after another code was seen, or a different emergency code) |
+| `rapid_descent` | warning | `baro_rate_fpm < −5,000` on **2 consecutive** reports (airborne); once, until a report with rate ≥ −5,000 or on the ground resets it (reports without a rate do not break the streak) |
+| `holding` | info | ≥ **360°** of turning in one direction (signed sum of track changes) within **6 min**, in one altitude band, `gs ≥ 60 kt`; reports > 60 s apart restart the count; then a **10 min** cooldown |
+| `signal_lost` | info | no report for **5 min** (event-time timer) while the last report was airborne, `alt > 10,000 ft` and over water; `event_ts` = the time the timer fired |
+
+`alt_ft`, `flight`, `squawk` and `country` may be null. `alert_id` is deterministic, so a consumer can drop repeats.
+
 ---
 
 ## 4. Kafka topics
@@ -467,4 +488,55 @@ element into one line-protocol point (`LineProtocol` builder; tags sorted, nulls
 | Guarantee | **at-least-once**: `flush` on every checkpoint waits for all batches. A re-sent point with the same measurement + tags + timestamp **overwrites** the old one in InfluxDB, so replays after a restart do not double-count (windows emit deterministic timestamps = window end) |
 | Metrics | `influxPointsWritten`, `influxPointsDropped`, `influxBatchesWritten`, `influxRetries`, `influxBufferedPoints`, `influxLastWriteMs` + Flink `numRecordsSend`, `numRecordsOutErrors` |
 | Config | `InfluxSinkConfig` (url, org, bucket, token, batch size, flush interval, in-flight, retries, backoff); the token is never printed |
+
+---
+
+## 8. Realtime job outputs (Flink job 1 `realtime-metrics`, tasks 3.3 + 3.5)
+
+Operator graph and wiring: `streaming/realtime-job` `Pipeline` (testable without Kafka/InfluxDB) and `RealtimeJob`
+(Kafka source, sinks, checkpointing). Settings: `JobConfig` — program argument `--name value`, else the
+environment variable, else the default (YARN containers do not inherit the client's environment, so
+`make submit-realtime` passes arguments, task 3.6).
+
+| Setting (`--name`) | Env | Default |
+|---|---|---|
+| `kafka-bootstrap`, `topic-raw`, `topic-dlq`, `topic-alerts` | `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_TOPIC_*` | `kafka:9092`, `adsb.positions.raw` / `.dlq`, `adsb.alerts` |
+| `group-id` | — | `realtime-metrics` |
+| `influx-url`, `influx-org`, `influx-bucket`, `influx-token` | `INFLUXDB_URL`, `INFLUXDB_ORG`, `INFLUXDB_BUCKET_LIVE`, `INFLUXDB_TOKEN` | `http://influxdb:8086`, `adsb`, `adsb_live`, (required) |
+| `reference-data-dir` | `REFERENCE_DATA_DIR` | `reference-data` |
+| `window-size-s`, `window-slide-s`, `watermark-ooo-s` | `WINDOW_SIZE_S`, `WINDOW_SLIDE_S`, `WATERMARK_OUT_OF_ORDERNESS_S` | 60, 15, 60 |
+| `idleness-s`, `checkpoint-interval-s`, `dedupe-ttl-min`, `near-duplicate-ms`, `position-interval-s`, `airport-radius-km`, `ingest-window-s`, `alerts-transaction-timeout-min` | — | 30, 60, 30, 2000, 5, 15, 15, 15 |
+
+**Kafka source:** first start at the **end** of the topic (older events would be `out_of_time_window` anyway),
+then committed offsets (committed on checkpoints).
+
+**Dedupe:** ADR-0010 (`event_id` set + same lat/lon within 2 s; TTL 30 min).
+
+**Kafka sinks:** `adsb.alerts` exactly-once (`transactional.id` prefix `realtime-metrics-alerts`,
+`transaction.timeout.ms` 15 min ≤ broker max 60 min); `adsb.positions.dlq` at-least-once (a repeated DLQ
+record after a restart is harmless). Both `acks=all`, lz4.
+
+**InfluxDB points (bucket `adsb_live`, one sink for all, §7).** Every timestamp is deterministic (window end or
+`event_ts`), so a point re-sent after a restart overwrites itself.
+
+| Measurement | Tags | Fields | Timestamp · when |
+|---|---|---|---|
+| `airspace` | `country` (ISO-3 code, or `water`), `alt_band` | `aircraft_count`, `avg_gs_kt` (null if no speeds), `climbing`, `descending`, `military` (all integers but avg) | window end · every 15 s per key with aircraft. Each aircraft counts **once per 1 min window**, in the country/band of its **latest** position in that window |
+| `aircraft_position` | `hex`, `alt_band` | `lat`, `lon`, `alt_ft`, `gs_kt`, `track_deg`, `callsign`, `squawk`, `country`, `airline`, `aircraft_type` | `event_ts` · at most one per aircraft per **5 s** of event time (not windowed, so the map is not delayed by the watermark) |
+| `airport_movements` | `airport_icao`, `direction` (`arrival`/`departure`) | `count=1i`, `hex`, `callsign` | `event_ts` of the `on_ground` change · one point per take-off/landing within 15 km of an airport; dashboards `sum()` per period |
+| `alerts` | `type`, `severity`, `hex` | `value=1i`, `lat`, `lon`, `alt_ft`, `callsign`, `squawk`, `message` | `event_ts` · one per alert (§3.8) |
+| `ingestion` | `source` (`live`/`replay`/`receiver`, `unknown` for invalid records) | `events_in`, `dlq_count` | processing-time window end · every 15 s |
+
+How this differs from the sketch in ARCHITECTURE §3.3 step 6 (same intent, simpler mechanics):
+`airport_movements` are events, not a sliding-window count (summing them in Grafana gives the same number
+without double counting across overlapping windows); the `military` count is a field of `airspace`;
+map positions are throttled per aircraft (5 s) instead of a 15 s window emitter. Movements need the
+`on_ground` flag: sources without it (some MLAT) produce none.
+
+**Metrics** (Flink operator metrics): `eventsValid`, `dlq_<reason>`, `dedupeDroppedId`, `dedupeDroppedNear`,
+`alertsRaised`, plus the InfluxDB sink metrics (§7).
+
+**Latency** (ADR-0008): `airspace` values appear when the watermark passes the window end, i.e. up to
+slide 15 s + out-of-orderness 60 s after the position. Map points, alerts (except `signal_lost`, which waits for
+the watermark) and `ingestion` do not wait for windows.
 

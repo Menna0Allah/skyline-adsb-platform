@@ -75,9 +75,9 @@ Acceptance
 Tasks
 - [x] 3.1 Maven multi-module `streaming/` (common, sinks, realtime-job, archive-job), Java 17, shaded jars, spotless.
 - [x] 3.2 `streaming/common`: event POJO, JSON deserializer, schema validator, enrichment utilities (country polygon index, airport KD-tree or grid index, airline lookup, alt band, phase) with unit tests. Reference data loaded from `reference-data/` (download script, not committed).
-- [ ] 3.3 Realtime job operators: validate → DLQ side output, watermarks (60 s), dedupe (keyed state + TTL), enrich, sliding windows (1 min / 15 s), latest-position emitter, alert rules (§3.3 of ARCHITECTURE).
+- [x] 3.3 Realtime job operators: validate → DLQ side output, watermarks (60 s), dedupe (keyed state + TTL), enrich, sliding windows (1 min / 15 s), latest-position emitter, alert rules (§3.3 of ARCHITECTURE).
 - [x] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
-- [ ] 3.5 Kafka sink for `adsb.alerts` (exactly-once) and DLQ sink.
+- [x] 3.5 Kafka sink for `adsb.alerts` (exactly-once) and DLQ sink.
 - [ ] 3.6 Checkpointing: RocksDB, 60 s, exactly-once, HDFS path, retained on cancel. `make submit-realtime` builds and runs the job on YARN (application mode) from a `flink-client` container.
 - [ ] 3.7 InfluxDB 2.7 container + `influx-setup.sh` (org, buckets with retention, tokens into `.env`).
 - [ ] 3.8 Grafana container with provisioned InfluxDB datasource and **Live Airspace v1**: stat tiles, geomap, aircraft by altitude band, alerts table.
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 3.3 + 3.5 Realtime job operators and Kafka sinks ✅ (runs on YARN from 3.6)
+- Done: `streaming/realtime-job`: `Pipeline` (operator graph, no sources/sinks → testable) and `RealtimeJob` (Kafka source group `realtime-metrics`, committed offsets else latest; checkpoints 60 s exactly-once). Operators: `ParseFunction` (parser from 3.2 → DLQ side output + ingest ticks), watermarks 60 s / idleness 30 s, `DedupeFunction` (ADR-0010), `EnrichFunction`, airspace windows (sliding 1 min / 15 s → latest position per aircraft → count per country × band), `AircraftEventsFunction` (alerts, map positions ≤ 1 per 5 s, airport movements, signal-lost event-time timer), ingestion counts (15 s processing time). Pure, unit-tested rules: `AlertRules`, `DedupeRule`, `MovementDetector`, `PositionThrottle`. Outputs: `InfluxPoints` (5 measurements → one `InfluxSink`), `KafkaSinks` (alerts exactly-once with transactions, DLQ at-least-once), `AlertJson`, `JobConfig` (args → env → defaults, token hidden). ADR-0010 written; DATA_CONTRACTS §3.8 (alert record) and §8 (job settings and outputs); `.env.example` `REFERENCE_DATA_DIR`.
+- Evidence: `mvn -o -f streaming/pom.xml -B verify` → **BUILD SUCCESS**; `common` 75/75, `sinks` 20/20, `realtime-job` **31/31** (`AlertRulesTest` 12: 7700/7600/7500 once per episode, rapid descent 2 reports / not at exactly −5,000 / not on one spike, the demo racetrack → exactly 1 `holding` after ~4 min, weaving / band change / 2 min gap → none, signal lost only over water above 10,000 ft; `SmallRulesTest` 6: 1 ms near-duplicate dropped, moved or > 2 s kept, departure/arrival incl. previous airport; `OutputFormatsTest` 7: exact line-protocol strings, alert JSON + Kafka key/timestamp, null DLQ key, airspace aggregate; `JobConfigTest` 5).
+- Issues / decisions: (1) ARCHITECTURE §3.3 step 6 is implemented with simpler mechanics (DATA_CONTRACTS §8): movements are events summed in Grafana, `military` is a field of `airspace`, map points are throttled per aircraft (5 s) instead of a 15 s window. (2) `OffsetResetStrategy` is deprecated in kafka-clients 4.x but still required by connector 5.1.0-2.2 (warning suppressed). (3) Spark `clean` (Phase 6) must apply the same near-duplicate rule (ADR-0010). (4) The whole graph runs end to end only in the 3.9 MiniCluster test and on YARN (3.6).
+- Next: 3.9 MiniCluster job test (fixture events incl. duplicates, late and invalid ones → windows, DLQ, alerts), then 3.7 InfluxDB container.
 
 ### 2026-12-15 — 3.4 Custom InfluxDB sink ✅ (real InfluxDB check comes with 3.7)
 - Done: `streaming/sinks` `influx/`: `InfluxSink<T>` (Sink V2, `PointConverter<T>`, 1 s processing-time flush timer, gauges), `BatchWriter` (Flink-free engine: batch 5,000 / 1 s, 1 batch in flight with backpressure, retries for 0/429/5xx with capped exponential backoff, drop + count 400/413/422, fail on 401/403/404, `flush` waits = at-least-once), `LineProtocol` builder, `InfluxSinkConfig` (token hidden in `toString`), `HttpInfluxWriteClient` (influxdb-client-java 8.0.0 blocking write API, precision ms). DATA_CONTRACTS §7. `download.sh` now prints repo-relative paths.
