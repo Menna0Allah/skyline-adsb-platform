@@ -81,7 +81,7 @@ Tasks
 - [ ] 3.6 Checkpointing: RocksDB, 60 s, exactly-once, HDFS path, retained on cancel. `make submit-realtime` builds and runs the job on YARN (application mode) from a `flink-client` container.
 - [ ] 3.7 InfluxDB 2.7 container + `influx-setup.sh` (org, buckets with retention, tokens into `.env`).
 - [ ] 3.8 Grafana container with provisioned InfluxDB datasource and **Live Airspace v1**: stat tiles, geomap, aircraft by altitude band, alerts table.
-- [ ] 3.9 Tests: MiniCluster test that feeds fixture events (incl. duplicates, late and invalid ones) and asserts window outputs, DLQ count and alerts.
+- [x] 3.9 Tests: MiniCluster test that feeds fixture events (incl. duplicates, late and invalid ones) and asserts window outputs, DLQ count and alerts.
 
 Acceptance ★ (demo to me)
 - `make up PROFILE=realtime && make submit-realtime && make replay DATE=<fixture day> SPEED=10 SCENARIO=demo`
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 3.9 MiniCluster job test ✅
+- Done: `PipelineMiniClusterTest` runs the whole `Pipeline` on a Flink MiniCluster (parallelism 2, **Kryo disabled** → every record and state type is a Flink POJO). Input, 30 min old: aircraft A over Egypt (36,000 ft, squawk 7700 from +60 s) with a 1 ms near-duplicate, an exact duplicate and a late 7500 report; B over the sea at −6,000 fpm, then silent, first 3 lines sent twice; C taking off from HECA; 10 invalid records (8 invalid fixtures, a non-JSON line, an event 3 h old). Reference data = the hand-made test files (no download needed). `Pipeline` javadoc now states the input-order requirement.
+- Evidence: `mvn -o -f streaming/pom.xml -B verify` → **BUILD SUCCESS**; `common` 75/75, `sinks` 20/20, `realtime-job` **39/39**. Job test asserts: DLQ = 10 (`schema_violation` 8, `parse_error` 1, `out_of_time_window` 1, stage `flink-realtime`); after dedupe A 26 (25 + late), B 13, C 7 events, all `event_id`s unique; airspace windows end exactly at T+15 … T+180 s for A and T+15 … T+120 s for B, each with `aircraft_count` 1, and window T+60 s sums to 3 aircraft; map points A 25 / B 13 / C 7 (late report skipped); 1 departure HECA at T+10 s; alerts exactly `squawk_7700` A +60 s, `rapid_descent` B +5 s, `signal_lost` B +360 s, no `squawk_7500`; Influx lines: 45 `aircraft_position`, 1 `airport_movements`, 3 `alerts`.
+- Issues / decisions: (1) First run failed 5/8: the test source (1 task) fed the parser (2 tasks) round-robin, which reordered one aircraft's reports. The job is not affected (Kafka key = hex, source chained to the parser); the test now routes lines by hex like Kafka partitions. (2) The job must run inside a test method: `MiniClusterExtension` attaches the shared cluster per test, and `getExecutionEnvironment(conf)` starts a private cluster (it shut down before all results were read; warning "some data might be lost"). (3) `ingestion` (processing-time windows) is not asserted exactly: a short bounded job may end before a 15 s window fires.
+- Next: 3.7 InfluxDB container + `influx-setup.sh` (org, buckets, tokens into `.env`), then 3.6 submit to YARN.
 
 ### 2026-12-15 — 3.3 + 3.5 Realtime job operators and Kafka sinks ✅ (runs on YARN from 3.6)
 - Done: `streaming/realtime-job`: `Pipeline` (operator graph, no sources/sinks → testable) and `RealtimeJob` (Kafka source group `realtime-metrics`, committed offsets else latest; checkpoints 60 s exactly-once). Operators: `ParseFunction` (parser from 3.2 → DLQ side output + ingest ticks), watermarks 60 s / idleness 30 s, `DedupeFunction` (ADR-0010), `EnrichFunction`, airspace windows (sliding 1 min / 15 s → latest position per aircraft → count per country × band), `AircraftEventsFunction` (alerts, map positions ≤ 1 per 5 s, airport movements, signal-lost event-time timer), ingestion counts (15 s processing time). Pure, unit-tested rules: `AlertRules`, `DedupeRule`, `MovementDetector`, `PositionThrottle`. Outputs: `InfluxPoints` (5 measurements → one `InfluxSink`), `KafkaSinks` (alerts exactly-once with transactions, DLQ at-least-once), `AlertJson`, `JobConfig` (args → env → defaults, token hidden). ADR-0010 written; DATA_CONTRACTS §3.8 (alert record) and §8 (job settings and outputs); `.env.example` `REFERENCE_DATA_DIR`.
