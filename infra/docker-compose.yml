@@ -1,0 +1,249 @@
+# -----------------------------------------------------------------------------
+# skyline-adsb-platform: Docker Compose stack.
+#
+# Profiles (make up PROFILE=<name>):
+#   (none)      core platform, ALWAYS started: HDFS, YARN, ZooKeeper, Kafka, Postgres
+#   realtime    + ingestion, InfluxDB, Grafana, HBase        (Phases 2-4)
+#   batch       + Hive, Airflow                              (Phases 5-6)
+#   monitoring  + Prometheus, exporters                      (Phase 7)
+#
+# Every size, password and version-dependent value comes from .env (see .env.example).
+# Image versions are pinned as in docs/VERSIONS.md.
+# -----------------------------------------------------------------------------
+name: ${COMPOSE_PROJECT_NAME:-adsb}
+
+# Settings shared by the four Hadoop daemons (one image, four roles).
+x-hadoop: &hadoop
+  image: adsb/hadoop:3.4.3
+  build:
+    context: ./docker/hadoop
+  restart: unless-stopped
+  networks: [adsb]
+  environment: &hadoop-env
+    TZ: UTC
+    # Read by yarn-site.xml through ${env.NAME} substitution
+    YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
+    YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
+    YARN_MAX_ALLOCATION_MB: ${YARN_MAX_ALLOCATION_MB:?set in .env}
+  # Site XML files are copied into $HADOOP_CONF_DIR by the image's entrypoint at start-up.
+  volumes:
+    - &hadoop-conf ./config/hadoop:/opt/adsb/conf:ro
+    - &adsb-scripts ./scripts:/opt/adsb/scripts:ro
+
+services:
+  # --- HDFS ------------------------------------------------------------------
+  namenode:
+    <<: *hadoop
+    hostname: namenode
+    command: ["namenode"]
+    environment:
+      <<: *hadoop-env
+      HDFS_NAMENODE_OPTS: -Xmx${NAMENODE_HEAP:?set in .env}
+    volumes:
+      - *hadoop-conf
+      - *adsb-scripts
+      - namenode:/hadoop/dfs/name
+    ports:
+      - "127.0.0.1:9870:9870"   # web UI
+    mem_limit: ${NAMENODE_MEM_LIMIT:?set in .env}
+    healthcheck:
+      # Healthy = NameNode process answers. NOT "out of safe mode": after a restart, safe mode
+      # only ends once the DataNode reports its blocks, and the DataNode waits for this check.
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:9870/jmx?qry=Hadoop:service=NameNode,name=NameNodeStatus' | grep -q '\"State\" : \"active\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  datanode:
+    <<: *hadoop
+    hostname: datanode
+    command: ["datanode"]
+    environment:
+      <<: *hadoop-env
+      HDFS_DATANODE_OPTS: -Xmx${DATANODE_HEAP:?set in .env}
+    volumes:
+      - *hadoop-conf
+      - *adsb-scripts
+      - datanode:/hadoop/dfs/data
+    ports:
+      - "127.0.0.1:9864:9864"   # web UI
+    mem_limit: ${DATANODE_MEM_LIMIT:?set in .env}
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      # Healthy = registered with the NameNode AND HDFS has left safe mode (accepts writes).
+      # YARN services wait for this, so they only start once HDFS is writable.
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:9864/jmx?qry=Hadoop:service=DataNode,name=DataNodeInfo' | grep -q ClusterId && curl -sf 'http://namenode:9870/jmx?qry=Hadoop:service=NameNode,name=NameNodeInfo' | grep -q '\"Safemode\" : \"\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 20s
+
+  # --- YARN ------------------------------------------------------------------
+  resourcemanager:
+    <<: *hadoop
+    hostname: resourcemanager
+    command: ["resourcemanager"]
+    environment:
+      <<: *hadoop-env
+      YARN_RESOURCEMANAGER_OPTS: -Xmx${RESOURCEMANAGER_HEAP:?set in .env}
+    ports:
+      - "127.0.0.1:8088:8088"   # web UI (Flink/Spark apps appear here)
+    mem_limit: ${RESOURCEMANAGER_MEM_LIMIT:?set in .env}
+    depends_on:
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8088/ws/v1/cluster/info | grep -q '\"state\":\"STARTED\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  nodemanager:
+    <<: *hadoop
+    hostname: nodemanager
+    command: ["nodemanager"]
+    environment:
+      <<: *hadoop-env
+      YARN_NODEMANAGER_OPTS: -Xmx${NODEMANAGER_HEAP:?set in .env}
+    volumes:
+      - *hadoop-conf
+      - *adsb-scripts
+      - nodemanager:/hadoop/yarn
+    ports:
+      - "127.0.0.1:8042:8042"   # web UI (container logs)
+    # Daemon heap + the whole YARN job pool (YARN_NM_MEMORY_MB): job containers run in here.
+    mem_limit: ${NODEMANAGER_MEM_LIMIT:?set in .env}
+    depends_on:
+      resourcemanager:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8042/ws/v1/node/info | grep -q '\"nodeHealthy\":true'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # --- Coordination ----------------------------------------------------------
+  # Used only by HBase (Phase 4) and, in production, by HDFS/YARN HA (ADR-0002).
+  zookeeper:
+    image: zookeeper:3.8.6
+    hostname: zookeeper
+    restart: unless-stopped
+    networks: [adsb]
+    environment:
+      TZ: UTC
+      JVMFLAGS: -Xmx${ZOOKEEPER_HEAP:?set in .env}
+      ZOO_4LW_COMMANDS_WHITELIST: ruok,srvr,mntr
+      ZOO_AUTOPURGE_PURGEINTERVAL: "24"
+      ZOO_ADMINSERVER_ENABLED: "false"
+    volumes:
+      - zookeeper-data:/data
+      - zookeeper-datalog:/datalog
+    mem_limit: ${ZOOKEEPER_MEM_LIMIT:?set in .env}
+    healthcheck:
+      # "ruok" four-letter command over a bash TCP socket; a healthy server answers "imok".
+      test: ["CMD", "bash", "-c", "exec 3<>/dev/tcp/127.0.0.1/2181 && printf ruok >&3 && [ \"$$(cat <&3)\" = imok ]"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+
+  # --- Messaging -------------------------------------------------------------
+  # Kafka 4.4 in KRaft mode: one process is both broker and controller (no ZooKeeper).
+  kafka:
+    image: apache/kafka:4.4.0
+    hostname: kafka
+    restart: unless-stopped
+    networks: [adsb]
+    environment:
+      TZ: UTC
+      CLUSTER_ID: ${KAFKA_CLUSTER_ID:?set in .env}
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@kafka:9093
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # PLAINTEXT = other containers (kafka:9092); EXTERNAL = tools on the host (localhost:29092)
+      KAFKA_LISTENERS: PLAINTEXT://:9092,CONTROLLER://:9093,EXTERNAL://:29092
+      KAFKA_ADVERTISED_LISTENERS: PLAINTEXT://kafka:9092,EXTERNAL://localhost:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: PLAINTEXT:PLAINTEXT,CONTROLLER:PLAINTEXT,EXTERNAL:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: PLAINTEXT
+      KAFKA_LOG_DIRS: /var/lib/kafka/data
+      # Single broker: internal topics cannot have more than 1 replica.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_SHARE_COORDINATOR_STATE_TOPIC_MIN_ISR: 1
+      # Topics are created explicitly by `make topics`, never by a typo in a client.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: "false"
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Flink's exactly-once Kafka sink uses transactions up to 1 h long (Phase 3).
+      KAFKA_TRANSACTION_MAX_TIMEOUT_MS: 3600000
+      KAFKA_HEAP_OPTS: -Xmx${KAFKA_HEAP:?set in .env} -Xms${KAFKA_HEAP}
+      # Read by infra/scripts/create-topics.sh
+      KAFKA_TOPIC_RAW: ${KAFKA_TOPIC_RAW:?set in .env}
+      KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:?set in .env}
+      KAFKA_TOPIC_ALERTS: ${KAFKA_TOPIC_ALERTS:?set in .env}
+    volumes:
+      - kafka-data:/var/lib/kafka/data
+      - *adsb-scripts
+    ports:
+      - "127.0.0.1:29092:29092"
+    mem_limit: ${KAFKA_MEM_LIMIT:?set in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "KAFKA_HEAP_OPTS=-Xmx64m /opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server localhost:9092 >/dev/null 2>&1"]
+      interval: 20s
+      timeout: 15s
+      retries: 10
+      start_period: 20s
+
+  # --- Metadata databases ----------------------------------------------------
+  # One Postgres, two databases: Hive metastore (Phase 5) and Airflow (Phase 6).
+  postgres:
+    image: postgres:17.12
+    hostname: postgres
+    restart: unless-stopped
+    networks: [adsb]
+    command: ["postgres", "-c", "shared_buffers=128MB", "-c", "max_connections=100"]
+    environment:
+      TZ: UTC
+      POSTGRES_USER: ${POSTGRES_USER:?set in .env}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set in .env}
+      # Read by infra/scripts/postgres-init.sh on first start
+      HIVE_METASTORE_DB: ${HIVE_METASTORE_DB:?set in .env}
+      HIVE_METASTORE_USER: ${HIVE_METASTORE_USER:?set in .env}
+      HIVE_METASTORE_PASSWORD: ${HIVE_METASTORE_PASSWORD:?set in .env}
+      AIRFLOW_DB: ${AIRFLOW_DB:?set in .env}
+      AIRFLOW_DB_USER: ${AIRFLOW_DB_USER:?set in .env}
+      AIRFLOW_DB_PASSWORD: ${AIRFLOW_DB_PASSWORD:?set in .env}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./scripts/postgres-init.sh:/docker-entrypoint-initdb.d/10-init.sh:ro
+    ports:
+      - "127.0.0.1:15432:5432"   # 15432 on the host avoids clashing with a local Postgres
+    mem_limit: ${POSTGRES_MEM_LIMIT:?set in .env}
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U \"$$POSTGRES_USER\" -d postgres"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+networks:
+  adsb:
+    name: ${COMPOSE_PROJECT_NAME:-adsb}-net
+
+# Named volumes live inside Docker's disk image (on D:, RUNBOOK §2).
+# `make down` keeps them; deleting them erases all platform data.
+volumes:
+  namenode:
+  datanode:
+  nodemanager:
+  zookeeper-data:
+  zookeeper-datalog:
+  kafka-data:
+  postgres-data:
