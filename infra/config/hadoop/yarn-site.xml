@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  yarn-site.xml: single-node YARN (1 ResourceManager, 1 NodeManager).
+  Memory values come from .env (YARN_NM_MEMORY_MB, YARN_NM_VCORES, YARN_MAX_ALLOCATION_MB).
+  The image's entrypoint replaces each "env." placeholder with the variable's value at start-up,
+  so job containers see plain numbers (they do not inherit the daemons' environment).
+-->
+<configuration>
+  <property>
+    <name>yarn.resourcemanager.hostname</name>
+    <value>resourcemanager</value>
+  </property>
+  <property>
+    <name>yarn.resourcemanager.bind-host</name>
+    <value>0.0.0.0</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.bind-host</name>
+    <value>0.0.0.0</value>
+  </property>
+
+  <!-- The job pool: memory and cores the NodeManager offers to YARN containers.
+       Sized for 2 Flink jobs + 1 Spark job (docs/RUNBOOK.md §4). -->
+  <property>
+    <name>yarn.nodemanager.resource.memory-mb</name>
+    <value>${env.YARN_NM_MEMORY_MB}</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.resource.cpu-vcores</name>
+    <value>${env.YARN_NM_VCORES}</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.minimum-allocation-mb</name>
+    <value>256</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.maximum-allocation-mb</name>
+    <value>${env.YARN_MAX_ALLOCATION_MB}</value>
+  </property>
+  <property>
+    <name>yarn.scheduler.maximum-allocation-vcores</name>
+    <value>${env.YARN_NM_VCORES}</value>
+  </property>
+
+  <!-- Job containers' working files and logs: on the `nodemanager` volume, not the image layer. -->
+  <property>
+    <name>yarn.nodemanager.local-dirs</name>
+    <value>/hadoop/yarn/local</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.log-dirs</name>
+    <value>/hadoop/yarn/logs</value>
+  </property>
+
+  <!-- Java 17 reserves a lot of virtual memory; the virtual-memory check would kill
+       healthy containers. Physical-memory enforcement stays on. -->
+  <property>
+    <name>yarn.nodemanager.vmem-check-enabled</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.pmem-check-enabled</name>
+    <value>true</value>
+  </property>
+
+  <!-- Docker's disk is a large sparse file; don't mark the node unhealthy at 90 % usage. -->
+  <property>
+    <name>yarn.nodemanager.disk-health-checker.max-disk-utilization-per-disk-percentage</name>
+    <value>95</value>
+  </property>
+
+  <!-- Shuffle service for the MapReduce smoke test. -->
+  <property>
+    <name>yarn.nodemanager.aux-services</name>
+    <value>mapreduce_shuffle</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.aux-services.mapreduce_shuffle.class</name>
+    <value>org.apache.hadoop.mapred.ShuffleHandler</value>
+  </property>
+
+  <!-- Variables a container may set for itself. JAVA_HOME is listed so Flink and Spark
+       containers can choose /opt/jdk-17 while the daemons run on JDK 11 (VERSIONS.md D3). -->
+  <property>
+    <name>yarn.nodemanager.env-whitelist</name>
+    <value>JAVA_HOME,HADOOP_COMMON_HOME,HADOOP_HDFS_HOME,HADOOP_CONF_DIR,CLASSPATH_PREPEND_DISTCACHE,HADOOP_YARN_HOME,HADOOP_HOME,HADOOP_MAPRED_HOME,PATH,LANG,TZ</value>
+  </property>
+
+  <!-- Copy finished containers' logs to HDFS so `yarn logs -applicationId …` works. -->
+  <property>
+    <name>yarn.log-aggregation-enable</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>yarn.nodemanager.remote-app-log-dir</name>
+    <value>/app-logs</value>
+  </property>
+  <property>
+    <name>yarn.log-aggregation.retain-seconds</name>
+    <value>604800</value>
+  </property>
+  <property>
+    <name>yarn.log.server.url</name>
+    <value>http://resourcemanager:8088/logs/</value>
+  </property>
+</configuration>

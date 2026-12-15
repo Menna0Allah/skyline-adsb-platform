@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  hdfs-site.xml: single-node HDFS for development (1 NameNode, 1 DataNode).
+  Production would use replication 3 and NameNode HA through ZooKeeper (see ADR-0002).
+-->
+<configuration>
+  <!-- One DataNode, so every block has exactly one copy. -->
+  <property>
+    <name>dfs.replication</name>
+    <value>1</value>
+  </property>
+
+  <!-- Storage paths inside the containers; both are Docker named volumes. -->
+  <property>
+    <name>dfs.namenode.name.dir</name>
+    <value>file:///hadoop/dfs/name</value>
+  </property>
+  <property>
+    <name>dfs.datanode.data.dir</name>
+    <value>file:///hadoop/dfs/data</value>
+  </property>
+
+  <!-- Listen on all interfaces so other containers and the host can connect. -->
+  <property>
+    <name>dfs.namenode.rpc-bind-host</name>
+    <value>0.0.0.0</value>
+  </property>
+  <property>
+    <name>dfs.namenode.http-bind-host</name>
+    <value>0.0.0.0</value>
+  </property>
+  <property>
+    <name>dfs.namenode.servicerpc-bind-host</name>
+    <value>0.0.0.0</value>
+  </property>
+
+  <!-- Docker DNS names do not reverse-resolve reliably; don't reject DataNodes for it. -->
+  <property>
+    <name>dfs.namenode.datanode.registration.ip-hostname-check</name>
+    <value>false</value>
+  </property>
+
+  <!-- Permissions stay ON (production-like). Daemons and jobs run as user `hadoop`. -->
+  <property>
+    <name>dfs.permissions.enabled</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>dfs.permissions.superusergroup</name>
+    <value>supergroup</value>
+  </property>
+
+  <!-- Leave safe mode 5 s after the block threshold is met (default 30 s). -->
+  <property>
+    <name>dfs.namenode.safemode.extension</name>
+    <value>5000</value>
+  </property>
+</configuration>

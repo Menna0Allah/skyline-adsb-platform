@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  core-site.xml: settings shared by every Hadoop process (HDFS, YARN, clients).
+  Mounted read-only into all Hadoop containers by infra/docker-compose.yml.
+-->
+<configuration>
+  <!-- Where clients find HDFS: the NameNode RPC endpoint on the compose network. -->
+  <property>
+    <name>fs.defaultFS</name>
+    <value>hdfs://namenode:8020</value>
+  </property>
+
+  <!-- Local scratch space inside each container (not HDFS). -->
+  <property>
+    <name>hadoop.tmp.dir</name>
+    <value>/tmp/hadoop</value>
+  </property>
+
+  <!-- User shown as the owner of files created through the web UIs. -->
+  <property>
+    <name>hadoop.http.staticuser.user</name>
+    <value>hadoop</value>
+  </property>
+
+  <!-- Keep deleted files for 1 day (dev safety net); `hdfs dfs -rm -skipTrash` bypasses it. -->
+  <property>
+    <name>fs.trash.interval</name>
+    <value>1440</value>
+  </property>
+</configuration>

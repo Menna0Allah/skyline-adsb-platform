@@ -33,13 +33,13 @@ Acceptance
 **Goal:** HDFS, YARN, ZooKeeper, Kafka (KRaft), Postgres running healthy in Docker Compose on my machine.
 
 Tasks
-- [ ] 1.1 `infra/docker-compose.yml` with profiles (`core`, `realtime`, `batch`, `monitoring`), a shared network, named volumes, healthchecks, memory limits from `.env`.
-- [ ] 1.2 Custom Hadoop image (`infra/docker/hadoop/`): NameNode, DataNode, ResourceManager, NodeManager (single node, replication 1). Configs in `infra/config/hadoop/`. NodeManager memory sized to run 2 Flink jobs + 1 Spark job.
-- [ ] 1.3 ZooKeeper (single node) — used by HBase (Phase 4). Document how HDFS/YARN HA *would* use it (not enabled in dev; ADR note).
-- [ ] 1.4 Kafka 4.x KRaft single broker; `infra/scripts/create-topics.sh` creates the 3 topics with the configs in `CLAUDE.md §7`.
-- [ ] 1.5 Postgres (Hive metastore DB + Airflow DB, separate databases and users).
-- [ ] 1.6 `infra/scripts/init-hdfs.sh` creates the directory tree from `ARCHITECTURE.md §3.6` with correct permissions.
-- [ ] 1.7 `make up PROFILE=core`, `make down`, `make topics`, `make status` (prints health of every service).
+- [x] 1.1 `infra/docker-compose.yml` with profiles (`core`, `realtime`, `batch`, `monitoring`), a shared network, named volumes, healthchecks, memory limits from `.env`.
+- [x] 1.2 Custom Hadoop image (`infra/docker/hadoop/`): NameNode, DataNode, ResourceManager, NodeManager (single node, replication 1). Configs in `infra/config/hadoop/`. NodeManager memory sized to run 2 Flink jobs + 1 Spark job.
+- [x] 1.3 ZooKeeper (single node) — used by HBase (Phase 4). Document how HDFS/YARN HA *would* use it (not enabled in dev; ADR note).
+- [x] 1.4 Kafka 4.x KRaft single broker; `infra/scripts/create-topics.sh` creates the 3 topics with the configs in `CLAUDE.md §7`.
+- [x] 1.5 Postgres (Hive metastore DB + Airflow DB, separate databases and users).
+- [x] 1.6 `infra/scripts/init-hdfs.sh` creates the directory tree from `ARCHITECTURE.md §3.6` with correct permissions.
+- [x] 1.7 `make up PROFILE=core`, `make down`, `make topics`, `make status` (prints health of every service).
 
 Acceptance
 - `make up PROFILE=core && make status` → all healthy.
@@ -185,6 +185,13 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — Phase 1 core infrastructure ✅ (tasks 1.1–1.7)
+- Done: `infra/docker-compose.yml` (core services without a profile, so they always start; `realtime`/`batch`/`monitoring` profiles reserved), custom Hadoop image `adsb/hadoop:3.4.3` (JDK 11 daemons + JDK 17 at `/opt/jdk-17`, one image for 4 roles), configs in `infra/config/hadoop/`, ZooKeeper 3.8.6, Kafka 4.4.0 KRaft, Postgres 17.12 with `metastore` + `airflow` DBs/users, scripts `create-topics.sh`, `init-hdfs.sh`, `postgres-init.sh`, `status.sh`, `smoke-core.sh`; Make targets `up`, `down`, `status`, `topics`, `hdfs-init`, `smoke-core`, `logs`, `lint-infra`. Docs: RUNBOOK §1–4 (host profile, start/stop, health checks, memory budget), DATA_CONTRACTS §4 (Kafka topics), ADR-0002 note on HDFS/YARN HA with ZooKeeper, VERSIONS checks.
+- Host prep (verified, done before this phase): WSL 16 GB / 8 CPUs, Docker disk on `D:\Docker\DockerDesktopWSL`.
+- Evidence (after a full `make down` → `make up PROFILE=core`): 7/7 healthy in ≈ 30 s; `make smoke-core` → **16 passed, 0 failed**: `Live datanodes (1)`; `/data` zones present; HDFS write/read; `Total Nodes:1 … RUNNING`; `Estimated value of Pi is 3.8` (MapReduce on YARN); YARN container on `openjdk version "17.0.21.1"`; ZooKeeper `Mode: standalone`; topics raw 6 / dlq 3 / alerts 3 partitions with retention 604800000 / 1209600000 / 2592000000 ms; Kafka produce→consume round trip; `metastore|hive` and `airflow|airflow` logins. Topic IDs and HDFS directories unchanged across the restart (data survives `make down`). Idle memory ≈ 1.3 GiB (RUNBOOK §4.3). `make lint-infra`: shellcheck v0.11.0 clean, compose valid.
+- Issues / decisions: (1) `${env.NAME}` in `yarn-site.xml` worked for daemons but **YARN job containers don't inherit those variables** (MRAppMaster: `NumberFormatException: "${env.YARN_MAX_ALLOCATION_MB}"`) → the entrypoint now renders the placeholders into plain values at start-up. (2) Restart deadlock: NameNode "healthy = out of safe mode" vs DataNode waiting for a healthy NameNode → NameNode health = active; DataNode health = registered + HDFS out of safe mode; YARN waits for the DataNode. (3) Hive `schematool` check moved to Phase 5 (owner OK). (4) Slow connection (~0.25 MB/s) made the 5 base images take ~2 h; later-phase images (~4.6 GB) not downloaded yet, owner to decide. (5) Windows Update paused until 2026-12-20 to free bandwidth: **resume it after this phase**.
+- Next: owner commits Phase 1, pre-flight check, PR `phase-1/core-infra` → `main`; then Phase 2 (ingestion) in a fresh session.
 
 ### 2026-12-15 — 0.7 ADRs + Phase 0 acceptance ✅
 - Done: ADR-0001 … ADR-0008 in `docs/adr/` (titles as in ARCHITECTURE §6, each 40–49 lines: context, decision, consequences, alternatives) + `docs/adr/README.md` index. Each ADR cites Phase 0 evidence (VERSIONS D1–D6, API quota, archive findings). Window settings added to `.env.example` (`WINDOW_SIZE_S`, `WINDOW_SLIDE_S`, `WATERMARK_OUT_OF_ORDERNESS_S`).

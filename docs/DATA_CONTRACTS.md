@@ -8,7 +8,7 @@ the event schema, Kafka topics, HDFS/Hive tables, HBase tables and InfluxDB buck
 | 1. adsb.lol live API | Phase 0, task 0.4 ✅ |
 | 2. adsb.lol archive traces | Phase 0, task 0.5 ✅ |
 | 3. Position event v1 + field mappings | Phase 0, task 0.6 ✅ |
-| 4. Kafka topics | Phase 1 (summary in CLAUDE.md §7) |
+| 4. Kafka topics | Phase 1, task 1.4 ✅ |
 | 5. HDFS / Hive, HBase, InfluxDB | Phases 3–6 |
 
 ---
@@ -361,3 +361,38 @@ Invalid events are wrapped, never changed:
 ```
 `error_reason` ∈ `parse_error` (not JSON) · `schema_violation` · `out_of_time_window` · `no_position`.
 `stage` ∈ `poller` · `replayer` · `flink-realtime` · `flink-archive`. Kafka key = `hex` when it can be read, else null.
+
+---
+
+## 4. Kafka topics
+
+Created by `make topics` (`infra/scripts/create-topics.sh`, idempotent). Broker: Kafka 4.4.0, KRaft, single
+node (ADR-0002). Auto-creation of topics is **off**, so a typo in a client fails instead of creating a topic.
+
+### 4.1 Topics
+
+| Topic | Partitions | Key | Value | `retention.ms` | Producers | Consumers (group) |
+|---|---|---|---|---|---|---|
+| `adsb.positions.raw` | 6 | `hex` | position event v1 (§3), JSON | 604800000 (7 d) | Flume Kafka sink | Flink job 1 (`realtime-metrics`), Flink job 2 (`hdfs-archiver`) |
+| `adsb.positions.dlq` | 3 | `hex` or null | DLQ record (§3.7), JSON | 1209600000 (14 d) | Flink jobs, poller/replayer | none (inspected by hand / dashboards) |
+| `adsb.alerts` | 3 | `hex` | alert event (defined in Phase 3), JSON | 2592000000 (30 d) | Flink job 1 (exactly-once) | Grafana annotations, future consumers |
+
+Settings on every topic: `cleanup.policy=delete`, `compression.type=producer`, `replication.factor=1`,
+`min.insync.replicas=1`.
+
+### 4.2 Why these values
+- **Partitions:** 6 for raw lets Flink read with parallelism up to 6 (dev runs 2). Keying by `hex` keeps
+  every aircraft's events in one partition, so they stay in order for that aircraft.
+- **Retention:** 7 days on raw is the replay window: after a bug fix, Flink job 2 can re-read up to a week
+  from Kafka. 14 days on the DLQ gives time to inspect bad records. 30 days on alerts covers a month of
+  dashboard annotations.
+- **Replication:** 1 because there is one broker. Production: `replication.factor=3`,
+  `min.insync.replicas=2`, producers with `acks=all`.
+
+### 4.3 Broker settings that matter to clients
+| Setting | Value | Why |
+|---|---|---|
+| `auto.create.topics.enable` | false | topics only through `make topics` |
+| `transaction.max.timeout.ms` | 3600000 (1 h) | Flink's exactly-once Kafka sink (alerts) uses transactions up to 1 h; the broker default (15 min) would reject them |
+| `offsets.topic.replication.factor`, `transaction.state.log.*` | 1 | single broker |
+| Listeners | `kafka:9092` (containers), `localhost:29092` (host tools) | |
