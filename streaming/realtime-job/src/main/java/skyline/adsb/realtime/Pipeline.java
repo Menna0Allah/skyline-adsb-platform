@@ -35,6 +35,10 @@ import skyline.adsb.realtime.output.InfluxPoints;
  *                                                          │     └─ keyBy(country|band) tumbling = slide → airspace
  *                                                          └─ keyBy(hex) rules → alerts, positions, movements
  * </pre>
+ *
+ * <p><b>Input order:</b> the reports of one aircraft must arrive in order. In the job this holds
+ * because the Kafka key is {@code hex} (one partition per aircraft) and the source is chained to
+ * the parser; the per-aircraft rules skip a report older than the latest one seen.
  */
 public final class Pipeline {
 
