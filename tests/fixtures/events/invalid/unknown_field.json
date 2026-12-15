@@ -1,0 +1,28 @@
+{
+  "_expected_error": "(root): additionalProperties",
+  "event": {
+    "schema_version": 1,
+    "event_id": "0082e5a9a50f750f0e97ee207aca0be8a375f7eb",
+    "hex": "4d2420",
+    "flight": "WMT446",
+    "registration": "9H-WAK",
+    "aircraft_type": "A21N",
+    "category": "A3",
+    "db_flags": null,
+    "lat": 33.62403,
+    "lon": 28.850498,
+    "alt_baro_ft": 39025,
+    "on_ground": false,
+    "gs_kt": 474.0,
+    "track_deg": 136.88,
+    "baro_rate_fpm": 0,
+    "squawk": "3333",
+    "emergency": null,
+    "source_type": "adsb_icao",
+    "event_ts": 1797270558322,
+    "ingest_ts": 1797300000000,
+    "source": "live",
+    "source_event_ts": null,
+    "callsign": "MSR732"
+  }
+}

@@ -7,7 +7,7 @@ the event schema, Kafka topics, HDFS/Hive tables, HBase tables and InfluxDB buck
 |---|---|
 | 1. adsb.lol live API | Phase 0, task 0.4 ✅ |
 | 2. adsb.lol archive traces | Phase 0, task 0.5 ✅ |
-| 3. Position event v1 + field mappings | Phase 0, task 0.6 |
+| 3. Position event v1 + field mappings | Phase 0, task 0.6 ✅ |
 | 4. Kafka topics | Phase 1 (summary in CLAUDE.md §7) |
 | 5. HDFS / Hive, HBase, InfluxDB | Phases 3–6 |
 
@@ -235,4 +235,129 @@ No emergency squawks (7500/7600/7700) were in the sampled slice. Emergency test 
 
 ## 3. Position event v1 and field mappings
 
-To be written in task 0.6.
+### 3.1 Schema
+
+- **Canonical file:** [`ingestion/common/schemas/position_event.v1.schema.json`](../ingestion/common/schemas/position_event.v1.schema.json)
+  (JSON Schema draft 2020-12). Python loads it directly. The Maven build of `streaming/common` adds this
+  folder as a resource directory in Phase 3, so **one file** serves both languages and cannot drift.
+- **Wire format:** one UTF-8 JSON object per line (NDJSON) in the spool file; the same object is the Kafka value
+  of `adsb.positions.raw`, with Kafka key = `hex`.
+- **Strict:** `additionalProperties: false`, so unknown fields are a schema violation (→ DLQ).
+- **Versioning:** `schema_version` is the constant `1`. A breaking change creates `position_event.v2` and a new
+  topic version; additive optional fields may be added to v1 only with a nullable type.
+
+| Field | Type | Required | Rule |
+|---|---|---|---|
+| `schema_version` | int | ✅ | const `1` |
+| `event_id` | string | ✅ | 40 lowercase hex chars, see §3.2 |
+| `hex` | string | ✅ | `^~?[0-9a-f]{6}$`, lowercased |
+| `flight` | string \| null | | trimmed, 1–8 chars |
+| `registration` | string \| null | | 1–16 chars |
+| `aircraft_type` | string \| null | | ICAO designator, 1–8 chars |
+| `category` | string \| null | | `^[A-D][0-7]$` |
+| `db_flags` | int \| null | | 0–255 bitfield (`1` military, `2` interesting, `4` PIA, `8` LADD) ➕ |
+| `lat` | number | ✅ | −90 … 90 |
+| `lon` | number | ✅ | −180 … 180 |
+| `alt_baro_ft` | int \| null | | −1,500 … 60,000; `0` when on ground |
+| `on_ground` | bool | ✅ | |
+| `gs_kt` | number \| null | | 0 … 800 |
+| `track_deg` | number \| null | | [0, 360) |
+| `baro_rate_fpm` | int \| null | | −30,000 … 30,000 |
+| `squawk` | string \| null | | `^[0-7]{4}$` |
+| `emergency` | string \| null | | `none, general, lifeguard, minfuel, nordo, unlawful, downed, reserved` |
+| `source_type` | string | ✅ | `^[a-z0-9_]{1,32}$` (readsb type, e.g. `adsb_icao`, `mlat`) |
+| `event_ts` | int | ✅ | epoch **ms** UTC, ≥ 2000-01-01 |
+| `ingest_ts` | int | ✅ | epoch ms UTC, when the producer wrote the event |
+| `source` | string | ✅ | `live` \| `replay` \| `receiver` |
+| `source_event_ts` | int \| null | | replay only: original archive time (epoch ms) ➕ |
+
+➕ = added beyond the CLAUDE.md §7 field list (owner approval requested in the 0.6 log entry):
+- `db_flags`: the realtime job counts **military** aircraft (ARCHITECTURE §3.3 step 6), which needs the military bit.
+- `source_event_ts`: the replayer shifts timestamps to "now" (ARCHITECTURE §3.1). Keeping the original time lets
+  replayed data be traced back to its archive row and lets Spark tell replayed data apart.
+
+**Not in the schema (runtime checks in Flink):** `event_ts` must fall in `[now − 2 h, now + 5 min]`
+(ARCHITECTURE §3.3). It depends on the clock, so it can't live in a static schema.
+
+### 3.2 `event_id`
+
+```
+event_id = sha1( f"{hex}|{event_ts}|{lat:.6f}|{lon:.6f}" ).hexdigest()     # UTF-8, lowercase hex
+```
+Example: `010246|1797300023080|26.714676|50.440772`. Fixed separators and **exactly 6 decimals** make Python
+(`f"{x:.6f}"`) and Java (`String.format(Locale.ROOT, "%.6f", x)`) produce the identical string. A position
+seen twice (overlapping API circles, or prod-0 + staging-0 archives) gets the same id → dropped by dedupe.
+
+### 3.3 Mapping: live API (`V2Response_AcItem`) → event
+
+| Event field | From | Rule |
+|---|---|---|
+| `hex` | `hex` | lowercase |
+| `flight` | `flight` | trim; `""` → null |
+| `registration` | `r` | |
+| `aircraft_type` | `t` | |
+| `category` | `category` | |
+| `db_flags` | `dbFlags` | missing → null |
+| `lat`, `lon` | `lat`, `lon` | if missing, `lastPosition.lat/lon`; if both missing, **drop** (count `no_position`) |
+| `alt_baro_ft`, `on_ground` | `alt_baro` | `"ground"` → `0`, `true`; number → int, `false`; missing → null, `false` |
+| `gs_kt` | `gs` | |
+| `track_deg` | `track` | missing → `true_heading`; then `% 360` |
+| `baro_rate_fpm` | `baro_rate` | |
+| `squawk`, `emergency` | `squawk`, `emergency` | |
+| `source_type` | `type` | |
+| `event_ts` | response `now` − `seen_pos` | `now − round(seen_pos × 1000)`; with `lastPosition`, use **its** `seen_pos` |
+| `ingest_ts` | producer clock | |
+| `source` | constant | `live` (`receiver` for the readsb adapter, same mapping) |
+| `source_event_ts` | | null |
+
+### 3.4 Mapping: archive trace row → event (replayer and Spark `ingest_official`)
+
+| Event field | From | Rule |
+|---|---|---|
+| `hex` | doc `icao` | lowercase |
+| `registration`, `aircraft_type`, `db_flags` | doc `r`, `t`, `dbFlags` | per aircraft (same for all rows) |
+| `flight`, `squawk`, `emergency`, `category` | row col 8 `details` | **carried forward**: the last value seen on an earlier row of the same aircraft |
+| `lat`, `lon` | cols 1, 2 | rows with null lat/lon are skipped |
+| `alt_baro_ft`, `on_ground` | col 3 | as for the API |
+| `gs_kt`, `track_deg` | cols 4, 5 | track `% 360` |
+| `baro_rate_fpm` | col 7 | only if flag `4` is **not** set; else `details.baro_rate` on that row, else null |
+| `source_type` | col 9 | |
+| `source_event_ts` | doc `timestamp` + col 0 | `round((timestamp + t_offset_s) × 1000)` (replayer only; Spark keeps it as `event_ts`) |
+| `event_ts` | | **replayer:** `source_event_ts + shift_ms`, where `shift_ms = replay_start_now − day_start` and rows are emitted at ×`REPLAY_SPEED` · **Spark official ingest:** the original time, no shift |
+| `source` | constant | `replay` (replayer). Spark official rows are not events on Kafka; they are written straight to `/data/raw/official/` |
+
+### 3.5 Validation against real data (task 0.6 evidence)
+
+A prototype of §3.3/§3.4 was run on **every** record in the fixtures and each event was validated with
+`jsonschema` 4.19.2 (Draft 2020-12):
+
+| Input | Events | Schema violations |
+|---|---|---|
+| API fixtures (3 files) | 113 | **0** |
+| Trace fixtures (20 aircraft, all rows) | 32,420 | **1**: `gs_kt` = 807.9 (D-AIXI, a single spike between readings of ~418 kt) → correctly a DLQ case |
+
+- Duplicate `event_id`s within traces: 0.
+- Callsign known on 32,380 / 32,420 trace rows (99.9 %) thanks to carry-forward.
+
+### 3.6 Example events (`tests/fixtures/events/`)
+
+Used by unit tests in Python (Phase 2) and Java (Phase 3).
+
+| File | Case |
+|---|---|
+| `valid/api_airborne.json` | live, airborne, callsign + vertical rate |
+| `valid/api_on_ground.json` | live, `alt_baro = "ground"` |
+| `valid/replay_airborne.json` | replay of SU-GFV (MSR967) at FL280, with `source_event_ts` |
+| `valid/replay_on_ground.json` | replay, on ground |
+| `invalid/*.json` (8) | `{ "_expected_error": …, "event": … }`: bad hex, lat out of range, altitude > 60,000, speed > 800, missing `event_ts`, unknown field, bad squawk `7800`, bad `source` |
+
+### 3.7 DLQ record (`adsb.positions.dlq`)
+
+Invalid events are wrapped, never changed:
+
+```json
+{ "dlq_version": 1, "error_reason": "schema_violation", "error_detail": "gs_kt: 807.9 is greater than the maximum of 800",
+  "stage": "flink-realtime", "failed_at": 1797300000123, "hex": "3c6709", "raw": "<original line as a string>" }
+```
+`error_reason` ∈ `parse_error` (not JSON) · `schema_violation` · `out_of_time_window` · `no_position`.
+`stage` ∈ `poller` · `replayer` · `flink-realtime` · `flink-archive`. Kafka key = `hex` when it can be read, else null.
