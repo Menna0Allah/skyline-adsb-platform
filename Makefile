@@ -17,13 +17,16 @@ PY_DEV_IMAGE := adsb/ingestion-dev:0.1
 PY_DEV_BUILD := docker build -q --target dev -t $(PY_DEV_IMAGE) -f infra/docker/ingestion/Dockerfile . >/dev/null
 PY_DEV_RUN   := docker run --rm -v "$(CURDIR):/app" -w /app -e COVERAGE_FILE=/tmp/.coverage $(PY_DEV_IMAGE)
 
+# Java (Flink jobs) builds with the WSL host's JDK 17 + Maven 3.9 (RUNBOOK §1).
+MVN := mvn -f streaming/pom.xml -B
+
 define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
 .PHONY: help env-check build up down status topics hdfs-init smoke-core logs lint-infra \
         submit-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
-        test lint format demo
+        test test-python test-java lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -91,17 +94,32 @@ poll: env-check ## Live API poller, refuses unless SOURCE_MODE=live: make poll S
 ingest-check: env-check ## Compare spool line count with Kafka messages in adsb.positions.raw
 	@bash infra/scripts/ingest-check.sh
 
-test: ## Run all unit tests (Python in the ingestion dev image)
+test: test-python test-java ## Run all unit tests (Python + Java)
+
+test-python: ## Python unit tests (in the ingestion dev image)
 	$(PY_DEV_BUILD)
 	$(PY_DEV_RUN) pytest --cov --cov-report=term-missing:skip-covered
 
-lint: ## Lint and format-check Python (ruff, black)
+test-java: ## Java: compile, unit + MiniCluster tests, shaded jars, format check (mvn verify)
+	$(MVN) verify
+
+lint: lint-python lint-java ## Lint and format-check Python and Java
+
+lint-python: ## Python: ruff + black --check
 	$(PY_DEV_BUILD)
 	$(PY_DEV_RUN) sh -c "ruff check ingestion tests && black --check ingestion tests"
 
-format: ## Auto-format Python (ruff --fix, black)
+lint-java: ## Java: spotless check (google-java-format, AOSP style)
+	$(MVN) spotless:check
+
+format: format-python format-java ## Auto-format Python and Java
+
+format-python: ## Python: ruff --fix + black
 	$(PY_DEV_BUILD)
 	$(PY_DEV_RUN) sh -c "ruff check --fix ingestion tests && black ingestion tests"
+
+format-java: ## Java: spotless apply
+	$(MVN) spotless:apply
 
 demo: ## Replay a day with injected incidents for a dashboard demo
 	$(call todo,Phase 8)

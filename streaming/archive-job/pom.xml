@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Flink job 2 "hdfs-archiver" (ARCHITECTURE §3.4). Skeleton only; implemented in Phase 5
+     (flink-parquet and the Hadoop client are added then). -->
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>skyline.adsb</groupId>
+    <artifactId>streaming-parent</artifactId>
+    <version>1.0.0-SNAPSHOT</version>
+  </parent>
+
+  <artifactId>archive-job</artifactId>
+  <name>skyline-adsb streaming :: archive-job</name>
+
+  <properties>
+    <job.main.class>skyline.adsb.archive.ArchiveJob</job.main.class>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>skyline.adsb</groupId>
+      <artifactId>common</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.apache.flink</groupId>
+      <artifactId>flink-streaming-java</artifactId>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
+</project>
