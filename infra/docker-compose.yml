@@ -30,6 +30,34 @@ x-hadoop: &hadoop
     - &hadoop-conf ./config/hadoop:/opt/adsb/conf:ro
     - &adsb-scripts ./scripts:/opt/adsb/scripts:ro
 
+# Settings shared by the Python producers (replayer, replay-prepare, poller): one image.
+x-ingest: &ingest
+  image: adsb/ingestion:0.1
+  build:
+    context: ..
+    dockerfile: infra/docker/ingestion/Dockerfile
+    target: runtime
+  profiles: [tools]
+  networks: [adsb]
+  environment: &ingest-env
+    TZ: UTC
+    SOURCE_MODE: ${SOURCE_MODE:?set in .env}
+    REGION_BBOX: ${REGION_BBOX:?set in .env}
+    SPOOL_DIR: /var/spool/adsb
+    SPOOL_FSYNC_INTERVAL_S: ${SPOOL_FSYNC_INTERVAL_S:-1}
+    SPOOL_RETENTION_H: ${SPOOL_RETENTION_H:-24}
+    LOG_LEVEL: ${LOG_LEVEL:-INFO}
+    ARCHIVE_DIR: /data/archive
+    REPLAY_DATA_DIR: /data/replay
+    REPLAY_DATE: ${REPLAY_DATE:-}
+    REPLAY_INSTANCE: ${REPLAY_INSTANCE:-prod-0}
+    REPLAY_SPEED: ${REPLAY_SPEED:-10}
+    REPLAY_START_TIME: ${REPLAY_START_TIME:-00:00}
+  volumes:
+    - spool:/var/spool/adsb
+    - ../data/archive:/data/archive:ro     # downloaded releases (git-ignored)
+    - ../data/replay:/data/replay          # prepared replay sets (git-ignored)
+
 services:
   # --- HDFS ------------------------------------------------------------------
   namenode:
@@ -233,6 +261,74 @@ services:
       timeout: 5s
       retries: 10
 
+  # --- Ingestion (Phase 2) ---------------------------------------------------
+  # Flume ships every spool line to Kafka (ADR-0003). It starts with the realtime and batch
+  # profiles because both pipelines read adsb.positions.raw.
+  flume:
+    image: adsb/flume:1.11.0
+    build:
+      context: ./docker/flume
+    profiles: [realtime, batch]
+    hostname: flume
+    restart: unless-stopped
+    networks: [adsb]
+    depends_on:
+      kafka:
+        condition: service_healthy
+    environment:
+      TZ: UTC
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?set in .env}
+      KAFKA_TOPIC_RAW: ${KAFKA_TOPIC_RAW:?set in .env}
+      FLUME_HEAP: ${FLUME_HEAP:?set in .env}
+    volumes:
+      - spool:/var/spool/adsb
+      - flume-data:/var/lib/flume          # Taildir position file + File channel
+      - ../ingestion/flume:/opt/flume/conf:ro
+    mem_limit: ${FLUME_MEM_LIMIT:?set in .env}
+    healthcheck:
+      test: ["CMD", "/usr/local/bin/flume-healthcheck.sh"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Producers are one-off containers started by make (profile "tools" never auto-starts):
+  #   make replay-prepare DATE=…   make replay DATE=… SPEED=…   make poll CALLS=…
+  replayer:
+    <<: *ingest
+    command: ["ingestion.replayer", "run"]
+    environment:
+      <<: *ingest-env
+      INGEST_METRICS_PORT: ${REPLAYER_METRICS_PORT:-9101}
+    mem_limit: ${INGEST_MEM_LIMIT:?set in .env}
+
+  replay-prepare:
+    <<: *ingest
+    command: ["ingestion.replayer", "prepare"]
+    environment:
+      <<: *ingest-env
+      REPLAY_PREPARE_WORKERS: ${REPLAY_PREPARE_WORKERS:-4}
+    mem_limit: ${REPLAY_PREPARE_MEM_LIMIT:?set in .env}
+
+  poller:
+    <<: *ingest
+    command: ["ingestion.poller"]
+    environment:
+      <<: *ingest-env
+      ADSB_API_BASE_URL: ${ADSB_API_BASE_URL:?set in .env}
+      ADSB_API_KEY: ${ADSB_API_KEY:-}
+      ADSB_DAILY_REQUEST_BUDGET: ${ADSB_DAILY_REQUEST_BUDGET:?set in .env}
+      ADSB_POLL_INTERVAL_S: ${ADSB_POLL_INTERVAL_S:?set in .env}
+      ADSB_USER_AGENT: ${ADSB_USER_AGENT:?set in .env}
+      ADSB_QUERY_POINTS: ${ADSB_QUERY_POINTS:?set in .env}
+      ADSB_REQUEST_TIMEOUT_S: ${ADSB_REQUEST_TIMEOUT_S:-20}
+      ADSB_BUDGET_FILE: /var/lib/adsb-poller/budget.json
+      INGEST_METRICS_PORT: ${POLLER_METRICS_PORT:-9102}
+    volumes:
+      - spool:/var/spool/adsb
+      - poller-state:/var/lib/adsb-poller   # request budget survives restarts
+    mem_limit: ${INGEST_MEM_LIMIT:?set in .env}
+
 networks:
   adsb:
     name: ${COMPOSE_PROJECT_NAME:-adsb}-net
@@ -247,3 +343,6 @@ volumes:
   zookeeper-datalog:
   kafka-data:
   postgres-data:
+  spool:            # NDJSON spool files (producers → Flume)
+  flume-data:       # Flume Taildir positions + File channel
+  poller-state:     # poller request budget

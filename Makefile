@@ -10,13 +10,20 @@ DATE    ?=
 SPEED   ?= 10
 
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
+COMPOSE_PROJECT ?= adsb
+
+# Python tests/lint run in the ingestion dev image (Python 3.12 + pinned tools), repo mounted.
+PY_DEV_IMAGE := adsb/ingestion-dev:0.1
+PY_DEV_BUILD := docker build -q --target dev -t $(PY_DEV_IMAGE) -f infra/docker/ingestion/Dockerfile . >/dev/null
+PY_DEV_RUN   := docker run --rm -v "$(CURDIR):/app" -w /app -e COVERAGE_FILE=/tmp/.coverage $(PY_DEV_IMAGE)
 
 define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
 .PHONY: help env-check build up down status topics hdfs-init smoke-core logs lint-infra \
-        submit-realtime submit-archive replay test lint demo
+        submit-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
+        test lint format demo
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -24,8 +31,8 @@ help: ## List targets
 env-check:
 	@test -f .env || { echo "Missing .env. Create it with: cp .env.example .env (then set passwords)" >&2; exit 1; }
 
-build: env-check ## Build the custom images (Hadoop)
-	$(COMPOSE) build
+build: env-check ## Build all custom images (Hadoop, Flume, ingestion)
+	$(COMPOSE) --profile '*' build
 
 # Core services have no profile, so they always start; PROFILE adds a group on top.
 up: env-check ## Start services for PROFILE (core|realtime|batch|monitoring) and wait until healthy
@@ -52,7 +59,9 @@ logs: env-check ## Follow logs: make logs [SERVICE=kafka]
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 
 lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compose file
-	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh infra/docker/hadoop/entrypoint.sh
+	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh \
+	  infra/docker/hadoop/entrypoint.sh infra/docker/flume/*.sh
+	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) -s bash ingestion/flume/flume-env.sh
 	$(COMPOSE) config -q && echo "compose file: valid"
 
 submit-realtime: ## Build + submit Flink job 1 (realtime-metrics) to YARN
@@ -61,14 +70,38 @@ submit-realtime: ## Build + submit Flink job 1 (realtime-metrics) to YARN
 submit-archive: ## Build + submit Flink job 2 (hdfs-archiver) to YARN
 	$(call todo,Phase 5)
 
-replay: ## Replay an archive day: make replay DATE=YYYY-MM-DD SPEED=10
-	$(call todo,Phase 2)
+replay-prepare: env-check ## One-off: build the regional replay set for DATE (reads data/archive)
+	@test -n "$(DATE)" || { echo "usage: make replay-prepare DATE=YYYY-MM-DD" >&2; exit 1; }
+	$(COMPOSE) run --rm --build replay-prepare ingestion.replayer prepare --date $(DATE)
 
-test: ## Run all unit tests
-	$(call todo,Phase 2)
+replay: env-check ## Replay a day into the spool: make replay DATE=… SPEED=10 [SCENARIO=demo DURATION=300 START=06:00 LOOP=1 DETACH=1]
+	@test -n "$(DATE)" || { echo "usage: make replay DATE=YYYY-MM-DD [SPEED=10]" >&2; exit 1; }
+	$(COMPOSE) run --rm --build $(if $(DETACH),-d) --name $(COMPOSE_PROJECT)-replayer replayer \
+	  ingestion.replayer run --date $(DATE) --speed $(SPEED) \
+	  $(if $(SCENARIO),--scenario $(SCENARIO)) $(if $(DURATION),--duration-s $(DURATION)) \
+	  $(if $(START),--start $(START)) $(if $(LOOP),--loop)
 
-lint: ## Lint and format-check Python and Java
-	$(call todo,Phase 2)
+replay-stop: env-check ## Stop a detached replay (graceful: flushes the spool)
+	docker stop $(COMPOSE_PROJECT)-replayer
+
+poll: env-check ## Live API poller, refuses unless SOURCE_MODE=live: make poll SOURCE_MODE=live CALLS=5
+	$(COMPOSE) run --rm --build $(if $(SOURCE_MODE),-e SOURCE_MODE=$(SOURCE_MODE)) poller \
+	  ingestion.poller $(if $(CALLS),--max-calls $(CALLS))
+
+ingest-check: env-check ## Compare spool line count with Kafka messages in adsb.positions.raw
+	@bash infra/scripts/ingest-check.sh
+
+test: ## Run all unit tests (Python in the ingestion dev image)
+	$(PY_DEV_BUILD)
+	$(PY_DEV_RUN) pytest --cov --cov-report=term-missing:skip-covered
+
+lint: ## Lint and format-check Python (ruff, black)
+	$(PY_DEV_BUILD)
+	$(PY_DEV_RUN) sh -c "ruff check ingestion tests && black --check ingestion tests"
+
+format: ## Auto-format Python (ruff --fix, black)
+	$(PY_DEV_BUILD)
+	$(PY_DEV_RUN) sh -c "ruff check --fix ingestion tests && black ingestion tests"
 
 demo: ## Replay a day with injected incidents for a dashboard demo
 	$(call todo,Phase 8)

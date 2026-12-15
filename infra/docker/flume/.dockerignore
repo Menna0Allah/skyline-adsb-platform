@@ -1,0 +1,2 @@
+dist/*
+!dist/apache-flume-1.11.0-bin.tar.gz
