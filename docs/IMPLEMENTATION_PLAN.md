@@ -16,11 +16,11 @@ Legend: `[ ]` todo · `[~]` in progress · `[x]` done · `[!]` blocked (explain 
 Tasks
 - [x] 0.1 Ask me: OS (Windows/WSL2, macOS, Linux), RAM, CPU cores, free disk, whether I have an adsb.lol API key (and which tier). Record in `docs/RUNBOOK.md` → "Host profile".
 - [x] 0.2 Create the repo layout from `CLAUDE.md §4`, `.gitignore`, `.editorconfig`, `.env.example`, empty `Makefile` targets, `README.md` stub, `LICENSE` (MIT for code) and a `NOTICE` crediting adsb.lol data (ODbL 1.0).
-- [ ] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
-- [ ] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
-- [ ] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
-- [ ] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
-- [ ] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
+- [x] 0.3 Build `docs/VERSIONS.md`: exact versions + Docker image tags for every component and a compatibility matrix (Flink ↔ Kafka connector ↔ Hadoop ↔ Java; Spark ↔ Hadoop ↔ Hive metastore; HBase ↔ Hadoop ↔ Java; Airflow ↔ providers). Cite the source page for each line. Flag anything uncertain.
+- [x] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
+- [x] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
+- [x] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
+- [x] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
 
 Acceptance
 - `tree -L 2` matches the layout; `docs/VERSIONS.md`, `docs/DATA_CONTRACTS.md`, 8 ADRs exist.
@@ -185,6 +185,40 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 0.7 ADRs + Phase 0 acceptance ✅
+- Done: ADR-0001 … ADR-0008 in `docs/adr/` (titles as in ARCHITECTURE §6, each 40–49 lines: context, decision, consequences, alternatives) + `docs/adr/README.md` index. Each ADR cites Phase 0 evidence (VERSIONS D1–D6, API quota, archive findings). Window settings added to `.env.example` (`WINDOW_SIZE_S`, `WINDOW_SLIDE_S`, `WATERMARK_OUT_OF_ORDERNESS_S`).
+- **Phase 0 acceptance:** layout matches CLAUDE.md §4 (24/24 folders, all top-level files) ✅ · VERSIONS.md, DATA_CONTRACTS.md and 8 ADRs exist ✅ · fixtures 1.2 MB < 5 MB ✅ · versions approved 2026-12-14 ✅.
+- Issues: ADR-0008 found that 15 s slide + 60 s out-of-orderness can delay window counts up to ~75 s, over Goal 1 (≤ 1 min). The map is unaffected. Measure in Phase 3 and propose a smaller out-of-orderness (needs owner approval).
+- Next: merge PR #2 (phase-0/bootstrap → main), then Phase 1 host prep (WSL 16 GB, Docker disk on D:) and core infrastructure.
+
+### 2026-12-15 — 0.6 Event schema v1 + mappings
+- Done: canonical JSON Schema `ingestion/common/schemas/position_event.v1.schema.json` (draft 2020-12, strict), `DATA_CONTRACTS.md` §3 (field table, `event_id` canonical string, API → event and trace → event mappings, replay time shift, DLQ envelope), example events in `tests/fixtures/events/` (4 valid, 8 invalid).
+- Evidence: a prototype mapper ran on every fixture record and validated each event with jsonschema 4.19.2: API 113 events → 0 violations; traces 32,420 events → 1 violation (gs 807.9 kt, a one-sample spike = correct DLQ case); 0 duplicate event_ids; callsign known on 99.9 % of trace rows thanks to carry-forward. Each invalid example fails for its stated reason.
+- Issues / decisions: two optional fields beyond CLAUDE.md §7, **approved by the owner 2026-12-15**: `db_flags` (needed for the military count) and `source_event_ts` (original archive time of replayed events). The `event_ts` time-window check stays a runtime rule in Flink (clock-dependent).
+- Next: 0.7 ADR-0001 … ADR-0008.
+
+### 2026-12-15 — 0.5 Archive trace format
+- Done: `docs/DATA_CONTRACTS.md` §2 (releases, tar layout, trace document, 14-column row format, replayer/Spark rules). 20 region traces in `tests/fixtures/traces/` (1.08 MB; fixtures total 1.2 MB < 5 MB).
+- Evidence: a full prod-0 day is 3.2–3.8 GB (> 2 GB), so instead of downloading a whole day I walked the tar headers with HTTP Range requests and downloaded only 150 MB starting at the first trace (byte 767,173,632 of `v2026.12.13-…-prod-0.tar.aa`): 3,576 traces, 5.5 M rows, all rows length 14, all files gzip.
+- Issues / decisions: (1) `v2026.12.10-…-staging-0` (302 MB, downloaded first) had **no trace files**, so the batch sensor must validate content, not just existence. (2) Instances are `prod-0`, `staging-0`, `mlatonly-0` (no `prod-1`); CLAUDE.md §3 corrected. (3) Heatmaps (~730 MB) come before traces in the tar. (4) Callsign/squawk appear only in sparse `details` objects, so the replayer must carry them forward. (5) No emergency squawks in the sample, so alert tests will use synthetic scenarios.
+- Next: 0.6 event schema v1 + field mappings.
+
+### 2026-12-14 — 0.4 adsb.lol API contract
+- Done: `docs/DATA_CONTRACTS.md` §1 (endpoints, quota windows, 429 behavior, response + aircraft fields, parser edge cases, coverage analysis) from the OpenAPI 3.1 spec at `/api/openapi.json` (v0.0.2). 3 fixtures in `tests/fixtures/api/` (77 KB).
+- Evidence: 3 live calls, all HTTP 200: Cairo 250 nm → 31 aircraft, East Med 250 nm → 82 aircraft, squawk 7700 → 0. Spec: max radius 250 nm; unkeyed windows 30 s / 1 min / 1 h / 1 day; 429 + `Retry-After`.
+- Issues / decisions: (1) successful responses carry **no quota headers**, so the poller must count its own requests (persisted). (2) Overlapping circles returned the same 31 aircraft twice, which confirms dedupe by `event_id` is needed. (3) `alt_baro` can be the string `"ground"`; `track`/`baro_rate` are missing on the ground. (4) With no key, ~3 circles × 480 calls/day = a ~9 min refresh, so the live API is for smoke tests only and replay stays the default.
+- Next: 0.5 archive traces (one day, one instance; ask the owner first if > 2 GB).
+
+### 2026-12-14 — 0.3 VERSIONS.md approved
+- Done: owner approved D1–D6 as recommended (keep Flume 1.11.0; connector 5.1.0-2.2; Hadoop 3.4.3 with JDK 11 + 17; InfluxDB 2.7.12; Hive 4.1.0; Flink 2.2.2). VERSIONS.md status set to Approved; CLAUDE.md §2 connector version corrected.
+- Next: 0.4 adsb.lol API contract + ≤ 3 live calls as fixtures.
+
+### 2026-12-14 — 0.3 VERSIONS.md (draft)
+- Done: `docs/VERSIONS.md` with pinned versions, image tags, 5 compatibility matrices, JDK runtime map, decisions D1–D6, and open checks per phase.
+- Evidence: versions read from Maven Central metadata and release POMs, PyPI JSON and the Docker Hub tags API (all 21 image tags → HTTP 200). Key pins: Kafka 4.4.0, Flink 2.2.2 + Kafka connector 5.1.0-2.2, Hadoop 3.4.3, HBase 2.6.7-hadoop3, ZK 3.8.6, Hive 4.1.0, Spark 4.3.0, Airflow 3.4.1, InfluxDB 2.7.12.
+- Issues / decisions: (1) Flume dormant since 2024-10-10 → D1. (2) CLAUDE.md connector `4.0.x-2.0` is outdated for Flink 2.2 → 5.1.0-2.2. (3) Hadoop 3.4 daemons support JDK 8/11 only → JDK 11 daemons + JDK 17 for Flink/Spark YARN containers. (4) Hive 4.2 needs JDK 21 and Spark 4.3 supports a metastore ≤ 4.1.0 → Hive 4.1.0.
+- Next: owner approves D1–D6; then 0.4 (adsb.lol API contract).
 
 ### 2026-12-14 — 0.2 Repo skeleton
 - Done: full layout from CLAUDE.md §4 (empty dirs hold `.gitkeep`), `.editorconfig`, `.env.example` (all known variables, no-key API defaults: budget 450/day, poll 180 s), `Makefile` with every target from CLAUDE.md §8 as a stub that names its phase, `README.md` stub, `LICENSE` (MIT), `NOTICE` (adsb.lol ODbL 1.0 credit).

@@ -1,0 +1,138 @@
+# Versions and compatibility
+
+Status: **Approved** by the owner on 2026-12-14 (decisions D1–D6 accepted as recommended) · Researched: 2026-12-14
+
+Rules
+- Every version is **pinned exactly** (no `latest`, no floating minor tags) in `infra/`, `pom.xml` and `requirements*.txt`.
+- A version changes only through a PR that updates this file and cites the source.
+- ⚠️ marks a deviation from `CLAUDE.md` or an open risk. Items needing a decision are listed in §6.
+
+How versions were verified
+- **Maven Central** `maven-metadata.xml` and release POMs (repo1.maven.org) for library versions and the
+  dependency versions each project was *built* against.
+- **PyPI JSON API** for Python packages and their `requires_python`.
+- **Docker Hub API** (`/v2/namespaces/<ns>/repositories/<repo>/tags/<tag>`): every image tag below returned HTTP 200 on 2026-12-14.
+- Project release pages / docs for support statements (linked per row).
+
+---
+
+## 1. Platform components
+
+| Component | Version | Docker image | Notes | Source |
+|---|---|---|---|---|
+| Kafka (broker, KRaft) | **4.4.0** | `apache/kafka:4.4.0` | Newest line (Oct 2026). KRaft-only, as required | [Maven: kafka-clients](https://repo1.maven.org/maven2/org/apache/kafka/kafka-clients/maven-metadata.xml), [Kafka 4.4.0 notes](https://www.zeliot.in/developer-blog/apache-kafka-4-4-0-key-features-and-upgrade-guide) |
+| Flink | **2.2.2** | `flink:2.2.2-java17` (client/submit image only; jobs run on YARN) | Latest 2.2 patch (2026-12-09). 2.3.1 exists but CLAUDE.md fixes the 2.2 line | [flink.apache.org](https://flink.apache.org/), [Maven: flink-core](https://repo1.maven.org/maven2/org/apache/flink/flink-core/maven-metadata.xml) |
+| Flink Kafka connector | ⚠️ **5.1.0-2.2** | (Maven dependency) | CLAUDE.md says `4.0.x-2.0`, but that line targets **Flink 2.0** only. For Flink 2.2 the connector is 5.x. Bundles kafka-clients 4.2.0 | [Flink downloads](https://flink.apache.org/downloads/), [Flink 2.2 Kafka docs](https://nightlies.apache.org/flink/flink-docs-release-2.2/docs/connectors/datastream/kafka/), [POM](https://repo1.maven.org/maven2/org/apache/flink/flink-connector-kafka-parent/5.1.0-2.2/flink-connector-kafka-parent-5.1.0-2.2.pom) |
+| Hadoop (HDFS + YARN) | **3.4.3** | custom `infra/docker/hadoop` FROM `apache/hadoop:3.4.3` (JDK 11.0.28) + JDK 17 added | Latest 3.4 (2026-02-24). 3.5.0 exists; see §6 D3 | [Hadoop releases](https://hadoop.apache.org/releases.html), [Hadoop Java versions](https://cwiki.apache.org/confluence/display/HADOOP/Hadoop+Java+Versions) |
+| HBase | **2.6.7** (`-hadoop3` build) | custom `infra/docker/hbase` (no official image) | Built against Hadoop 3.4.3 + ZooKeeper 3.8.6. Supports JDK 17 and Hadoop 3.4.0+ (from 2.6.2) | [HBase prerequisites](https://hbase.apache.org/docs/configuration/basic-prerequisites/), [Maven: hbase-client](https://repo1.maven.org/maven2/org/apache/hbase/hbase-client/2.6.7-hadoop3/hbase-client-2.6.7-hadoop3.pom) |
+| ZooKeeper | **3.8.6** | `zookeeper:3.8.6` | Same version as HBase's bundled client. 3.9.7 / 3.10.0 exist, but there is no reason to run ahead of HBase | [ZooKeeper releases](https://zookeeper.apache.org/releases/) |
+| Hive (standalone metastore) | ⚠️ **4.1.0** | `apache/hive:4.1.0` (JDK 17.0.12) | Not the newest: **4.2.x requires JDK 21**, and Spark 4.3's metastore client supports Hive **≤ 4.1.0**. Built against Hadoop 3.4.1 | [Hive downloads](https://hive.apache.org/general/downloads/), [Spark Hive tables](https://spark.apache.org/docs/latest/sql-data-sources-hive-tables.html) |
+| Spark (PySpark) | **4.3.0** | `apache/spark:4.3.0-scala2.13-java17-python3-ubuntu` (client) | Released 2026-10-30. Requires Java 17+. Built against Hadoop **3.5.0** client (see §3) | [Spark 4.3.0 release](https://spark.apache.org/releases/spark-release-4-3-0.html), [POM](https://repo1.maven.org/maven2/org/apache/spark/spark-parent_2.13/4.3.0/spark-parent_2.13-4.3.0.pom) |
+| Airflow | **3.4.1** | `apache/airflow:3.4.1-python3.12` | Python ≥ 3.11 | [PyPI apache-airflow](https://pypi.org/project/apache-airflow/) |
+| Flume | ⚠️ **1.11.0** | custom `infra/docker/flume` FROM `eclipse-temurin:11-jre-jammy` | **Project dormant since 2024-10-10**; last release Oct 2022. See §6 D1 | [flume.apache.org](https://flume.apache.org/), [POM](https://repo1.maven.org/maven2/org/apache/flume/flume-parent/1.11.0/flume-parent-1.11.0.pom) |
+| InfluxDB | **2.7.12** | `influxdb:2.7.12` | Matches CLAUDE.md. Newer 2.x lines exist (2.10.3); see §6 D4 | [InfluxDB v2 release notes](https://docs.influxdata.com/influxdb/v2/reference/release-notes/influxdb/) |
+| Postgres | **17.12** | `postgres:17.12` | Hive metastore DB + Airflow DB | [Docker Hub postgres](https://hub.docker.com/_/postgres) |
+| Grafana | **13.4.0** | `grafana/grafana:13.4.0` | Released 2026-12-08 | [Grafana releases](https://github.com/grafana/grafana/releases) |
+| Prometheus | **3.17.0** | `prom/prometheus:v3.17.0` | Released 2026-12-10 | [Prometheus releases](https://github.com/prometheus/prometheus/releases) |
+| Kafka exporter | 1.9.0 | `danielqsj/kafka-exporter:v1.9.0` | Re-check in Phase 7 | Docker Hub |
+
+## 2. Libraries
+
+| Library | Version | Used by | Source |
+|---|---|---|---|
+| Java (build + jobs) | **17** (Temurin) | Flink jobs, sinks | CLAUDE.md §2 |
+| `org.apache.flink:*` | 2.2.2 (`provided`) | streaming/* | Maven Central |
+| `flink-connector-kafka` | 5.1.0-2.2 | realtime-job, archive-job | see §1 |
+| `flink-parquet` | 2.2.2 | archive-job | [Maven](https://repo1.maven.org/maven2/org/apache/flink/flink-parquet/maven-metadata.xml) |
+| `hbase-client` | 2.6.7-hadoop3 | sinks (custom HBase sink) | [Maven](https://repo1.maven.org/maven2/org/apache/hbase/hbase-client/maven-metadata.xml) |
+| `influxdb-client-java` | 7.5.0 ⚠️ | sinks (custom InfluxDB sink) | [Maven](https://repo1.maven.org/maven2/com/influxdb/influxdb-client-java/maven-metadata.xml). 8.0.0 exists; its breaking changes are unchecked (re-evaluate in Phase 3) |
+| Python (containers) | **3.12** | poller, replayer, Airflow, PySpark | Airflow image tag; PySpark needs ≥ 3.11 |
+| `pyspark` | 4.3.0 | batch/jobs (local tests) | [PyPI](https://pypi.org/project/pyspark/) |
+| `apache-airflow-providers-apache-spark` | 6.4.0 | dags | [PyPI](https://pypi.org/project/apache-airflow-providers-apache-spark/) (needs Airflow ≥ 2.11) |
+| `apache-airflow-providers-apache-hive` | 10.0.0 | dags | [PyPI](https://pypi.org/project/apache-airflow-providers-apache-hive/) |
+| `apache-airflow-providers-slack` | 9.11.1 | dags (failure callbacks) | [PyPI](https://pypi.org/project/apache-airflow-providers-slack/) |
+| `influxdb-client` (Python) | 1.50.0 | batch publish_kpis | [PyPI](https://pypi.org/project/influxdb-client/) |
+
+Tooling (ruff, black, pytest, pydantic, spotless, JUnit 5, Testcontainers) is pinned when first used in Phase 2/3.
+
+---
+
+## 3. Compatibility matrices
+
+### 3.1 Flink ↔ Kafka connector ↔ Kafka ↔ Hadoop ↔ Java
+| Pair | Status | Evidence |
+|---|---|---|
+| Flink 2.2.2 ↔ connector 5.1.0-2.2 | ✅ | Connector version suffix `-2.2`; downloads page lists 5.x for Flink 2.1/2.2 |
+| Connector (kafka-clients 4.2.0) ↔ Kafka broker 4.4.0 | ✅ | Kafka clients and brokers are bidirectionally compatible across 2.1+ (KIP-896 baseline) |
+| Flink 2.2.2 ↔ Hadoop/YARN 3.4.3 | ✅ | Flink is compiled against Hadoop 2.10.2 and supports all Hadoop ≥ 2.10.2 via `HADOOP_CLASSPATH` ([YARN docs](https://nightlies.apache.org/flink/flink-docs-stable/docs/deployment/resource-providers/yarn/)) |
+| Flink 2.2 ↔ Java 17 | ✅ | Flink 2.x builds with a Java 17 profile; official `-java17` images |
+| ⚠️ Hadoop 3.4.3 daemons ↔ Java 17 | ⚠️ unofficial | Hadoop ≤ 3.4 supports **Java 8/11 runtime only**; 3.5+ requires 17 ([wiki](https://cwiki.apache.org/confluence/display/HADOOP/Hadoop+Java+Versions)). **Plan:** run Hadoop daemons on JDK 11 (as the official image does) and install JDK 17 next to it. Flink and Spark YARN containers use JDK 17 via `containerized.taskmanager.env.JAVA_HOME` / `containerized.master.env.JAVA_HOME` and `spark.executorEnv.JAVA_HOME` / `spark.yarn.appMasterEnv.JAVA_HOME`. Verify in Phase 1 (task 1.2) |
+
+### 3.2 Spark ↔ Hadoop ↔ Hive metastore
+| Pair | Status | Evidence |
+|---|---|---|
+| Spark 4.3.0 ↔ Java 17 / Python 3.12 | ✅ | spark-parent POM `java.version=17`; pyspark `requires_python >= 3.11` |
+| Spark 4.3.0 (Hadoop client 3.5.0) ↔ YARN/HDFS 3.4.3 | ⚠️ expected OK | Hadoop guarantees client/server wire compatibility within major version 3. Verify with `spark-submit --master yarn` SparkPi in Phase 6 |
+| Spark 4.3.0 ↔ Hive metastore 4.1.0 | ✅ | `spark.sql.hive.metastore.version` supports 4.0.0–4.1.0; use `spark.sql.hive.metastore.jars=maven` (or `path`) with 4.1.0 jars, since builtin is 2.3.10 |
+| Hive metastore 4.1.0 ↔ Hadoop 3.4.3 | ✅ | Built against Hadoop 3.4.1 (same minor) |
+| Hive metastore 4.1.0 ↔ Postgres 17 | ✅ expected | Standard schema tool support for Postgres. Verify `schematool -initSchema` in Phase 1 (task 1.5) |
+| ⚠️ PySpark driver ↔ executors | constraint | PySpark executors run **inside the NodeManager container**, so the custom Hadoop image must ship **Python 3.12**, the same minor version as the Spark client image. Check the Spark image's Python version in Phase 6 |
+
+### 3.3 HBase ↔ Hadoop ↔ ZooKeeper ↔ Java
+| Pair | Status | Evidence |
+|---|---|---|
+| HBase 2.6.7-hadoop3 ↔ Hadoop 3.4.3 | ✅ | Built against hadoop-common 3.4.3; docs: Hadoop 3.4.0+ supported from HBase 2.6.2 |
+| HBase 2.6.7 ↔ ZooKeeper 3.8.6 | ✅ | Bundled ZK client 3.8.6 |
+| HBase 2.6.7 ↔ Java 17 | ✅ | Docs: HBase 2.6 supports JDK 8, 11, 17 |
+| Flink sink (hbase-client 2.6.7, Java 17) ↔ HBase 2.6.7 | ✅ | Same version |
+
+### 3.4 Airflow ↔ providers ↔ Python
+| Pair | Status | Evidence |
+|---|---|---|
+| Airflow 3.4.1 ↔ Python 3.12 | ✅ | `requires_python >=3.11, !=3.15.*`; official `-python3.12` image |
+| Providers (spark 6.4.0, hive 10.0.0, slack 9.11.1) ↔ Airflow 3.4.1 | ✅ | All require `apache-airflow >= 2.11.0` |
+| Airflow ↔ Spark on YARN | design | `SparkSubmitOperator` needs a Spark 4.3.0 client + Hadoop configs in the Airflow image (custom image in Phase 6) |
+
+### 3.5 Ingestion
+| Pair | Status | Evidence |
+|---|---|---|
+| ⚠️ Flume 1.11.0 Kafka sink (kafka-clients **2.7.2**) ↔ Kafka 4.4.0 | ⚠️ expected OK | 2.7.2 is above the Kafka 4 client baseline (2.1, KIP-896), so the protocol is supported. Flume is built for Java 8, so it runs on **JDK 11**. Verify with a smoke test in Phase 2 |
+
+---
+
+## 4. Java runtime map (who runs which JDK)
+
+| Process | JDK |
+|---|---|
+| HDFS / YARN daemons, HBase | 11 (Hadoop 3.4 support limit) ⚠️ HBase could use 17; keep 11 in the same image for simplicity |
+| Flink JobManager/TaskManagers (YARN containers) | **17** (via `containerized.*.env.JAVA_HOME`) |
+| Spark driver/executors (YARN containers) | **17** (via `spark.*.JAVA_HOME`) |
+| Hive metastore | 17 (official image) |
+| Kafka broker | Image default (`apache/kafka:4.4.0`) |
+| Flume agent | 11 |
+| Build (Maven, in WSL) | 17 (OpenJDK 17.0.21 installed) |
+
+## 5. Memory note
+Exact heap sizes are set in Phase 1 in `.env` against the 16 GB budget (RUNBOOK §1).
+
+---
+
+## 6. Decisions (approved 2026-12-14)
+
+All six were approved as recommended. D1 is recorded in ADR-0003.
+
+| # | Topic | Decision | Alternative considered |
+|---|---|---|---|
+| **D1** | **Flume is dormant** (no maintenance since 2024-10-10, last release 2022, Java 8). CLAUDE.md requires it, and removing a technology needs approval. | **Keep Flume 1.11.0** as specified: it still works (Kafka client 2.7.2 is protocol-compatible), and its Taildir + File channel durability story is the point of the design. Record the risk in ADR-0003 and run it in an isolated JDK 11 container. | Replace with Kafka Connect (FileStream / spooldir connector), Vector or Fluent Bit. These are maintained, but they change the architecture (new ADR) |
+| **D2** | Flink Kafka connector version | **5.1.0-2.2**: the CLAUDE.md value `4.0.x-2.0` targets Flink 2.0 and is outdated. Update CLAUDE.md §2. | none (4.0.x does not target 2.2) |
+| **D3** | Hadoop line | **3.4.3** (CLAUDE.md), with JDK 11 daemons + JDK 17 for YARN containers. HBase 2.6.7 and Hive 4.1.0 are built against 3.4.x. | Hadoop 3.5.0 (JDK 17 native), but HBase 2.6 support for 3.5 is unconfirmed |
+| **D4** | InfluxDB line | **2.7.12** (CLAUDE.md, mature, stable docs). | 2.10.3 (newer 2.x); InfluxDB 3 is a different product and out of scope |
+| **D5** | Hive version | **4.1.0** (newest that runs on JDK 17 *and* that Spark 4.3 supports as a metastore client). | 4.2.1 needs JDK 21 and is unsupported by Spark 4.3's client |
+| **D6** | Flink line | **2.2.2** (CLAUDE.md). | 2.3.1 is out (connector 5.1.0-2.3 exists), but it is very new |
+
+## 7. Open checks (to verify in later phases)
+- [ ] Phase 1.2: Hadoop 3.4.3 image with JDK 17 side-by-side; a YARN container launched with `JAVA_HOME=/opt/jdk-17`.
+- [ ] Phase 1.5: Hive 4.1.0 `schematool -initSchema -dbType postgres` against Postgres 17.12.
+- [ ] Phase 2: Flume 1.11.0 Kafka sink → Kafka 4.4.0 produce test.
+- [ ] Phase 3: `influxdb-client-java` 7.5.0 vs 8.0.0.
+- [ ] Phase 6: Spark 4.3.0 on YARN 3.4.3 (SparkPi); Python version parity driver ↔ NodeManager; metastore 4.1.0 jars.

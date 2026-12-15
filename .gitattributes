@@ -6,3 +6,5 @@
 *.jpg binary
 *.parquet binary
 *.gz binary
+# adsb.lol archive traces are gzip despite the .json extension
+tests/fixtures/traces/*.json binary
