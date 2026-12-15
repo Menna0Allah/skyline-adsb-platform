@@ -1,0 +1,7 @@
+# Test and lint tools (used by `make test` / `make lint` inside the ingestion dev image).
+-r requirements.txt
+pytest==9.2.0
+pytest-cov==7.1.0
+jsonschema==4.26.0
+ruff==0.17.7
+black==26.12.0

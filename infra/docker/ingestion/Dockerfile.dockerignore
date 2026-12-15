@@ -1,0 +1,5 @@
+# Build context is the repo root (it holds data/ with GBs of archives): send only ingestion/.
+*
+!ingestion/
+**/__pycache__
+**/*.pyc

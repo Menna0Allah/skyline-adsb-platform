@@ -1,0 +1,6 @@
+# Runtime dependencies of the poller and replayer (Python 3.12). Pinned: see docs/VERSIONS.md §2.
+pydantic==2.14.4
+pydantic-settings==2.16.4
+prometheus-client==0.26.0
+requests==2.34.2
+PyYAML==6.0.5

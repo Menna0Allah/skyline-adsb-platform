@@ -8,6 +8,9 @@ __pycache__/
 .venv/
 .pytest_cache/
 .ruff_cache/
+.coverage
+.coverage.*
+htmlcov/
 
 # Java / Maven
 target/
@@ -20,6 +23,8 @@ data/
 *.parquet
 reference-data/**/*.csv
 reference-data/**/*.geojson
+# Flume tarball downloaded by hand for the image build (RUNBOOK)
+infra/docker/flume/dist/
 
 # IDE / OS
 .idea/
