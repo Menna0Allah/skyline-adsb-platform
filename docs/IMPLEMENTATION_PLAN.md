@@ -20,7 +20,7 @@ Tasks
 - [x] 0.4 Read the adsb.lol OpenAPI spec (`https://api.adsb.lol/docs`) and document in `docs/DATA_CONTRACTS.md`: endpoints we use, max radius, response fields, rate-limit behavior. Make **at most 3** live calls and save them as fixtures in `tests/fixtures/api/`.
 - [x] 0.5 Download **one** day of one instance from `adsblol/globe_history_2026` (ask me first if > 2 GB), inspect the trace file format, and save 20 small trace files (inside the region) to `tests/fixtures/traces/`. Document the trace array layout in `DATA_CONTRACTS.md`.
 - [x] 0.6 Write the **event schema v1** (JSON Schema) and the field mapping tables: API → event, trace → event.
-- [ ] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
+- [x] 0.7 Write ADR-0001 … ADR-0008 (list in `ARCHITECTURE.md §6`), each ≤ 1 page: context, decision, consequences, alternatives.
 
 Acceptance
 - `tree -L 2` matches the layout; `docs/VERSIONS.md`, `docs/DATA_CONTRACTS.md`, 8 ADRs exist.
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 0.7 ADRs + Phase 0 acceptance ✅
+- Done: ADR-0001 … ADR-0008 in `docs/adr/` (titles as in ARCHITECTURE §6, each 40–49 lines: context, decision, consequences, alternatives) + `docs/adr/README.md` index. Each ADR cites Phase 0 evidence (VERSIONS D1–D6, API quota, archive findings). Window settings added to `.env.example` (`WINDOW_SIZE_S`, `WINDOW_SLIDE_S`, `WATERMARK_OUT_OF_ORDERNESS_S`).
+- **Phase 0 acceptance:** layout matches CLAUDE.md §4 (24/24 folders, all top-level files) ✅ · VERSIONS.md, DATA_CONTRACTS.md and 8 ADRs exist ✅ · fixtures 1.2 MB < 5 MB ✅ · versions approved 2026-12-14 ✅.
+- Issues: ADR-0008 found that 15 s slide + 60 s out-of-orderness can delay window counts up to ~75 s, over Goal 1 (≤ 1 min). The map is unaffected. Measure in Phase 3 and propose a smaller out-of-orderness (needs owner approval).
+- Next: merge PR #2 (phase-0/bootstrap → main), then Phase 1 host prep (WSL 16 GB, Docker disk on D:) and core infrastructure.
 
 ### 2026-12-15 — 0.6 Event schema v1 + mappings
 - Done: canonical JSON Schema `ingestion/common/schemas/position_event.v1.schema.json` (draft 2020-12, strict), `DATA_CONTRACTS.md` §3 (field table, `event_id` canonical string, API → event and trace → event mappings, replay time shift, DLQ envelope), example events in `tests/fixtures/events/` (4 valid, 8 invalid).
