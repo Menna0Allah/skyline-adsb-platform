@@ -65,7 +65,7 @@ Acceptance
 - `make test` passes (ingestion tests ≥ 90% line coverage for mapping + budget modules).
 - With the replayer at ×10 for 5 min: `kafka-console-consumer` shows valid JSON events keyed by hex; message count ≈ spool line count (± 1%).
 - Kill and restart Flume during replay → no lost lines (compare counts).
-- One supervised poller run with my key: ≤ 5 API calls, events appear in Kafka.
+- One supervised poller run with my key: ≤ 5 API calls, events appear in Kafka. ✅ 2026-12-15 (no key: 5 calls, +226 messages)
 
 ---
 
@@ -186,7 +186,13 @@ Acceptance ★
 - Next: …
 -->
 
-### 2026-12-15 — Phase 2 ingestion (tasks 2.1–2.6) — acceptance 3/4 ✅, poller smoke test pending
+### 2026-12-15 — Phase 2 acceptance: supervised poller run ✅ (Phase 2 complete)
+- Done: with the owner's OK, `poller --max-calls 5 --interval-s 60` (no key, `SOURCE_MODE=live`), rotating the 3 circles of `ADSB_QUERY_POINTS`.
+- Evidence: 5 attempts, **5 × HTTP 200**, 0 rate-limited, 0 errors; events per call 37 / 73 / 0 / 37 / 79 → **226 written, 0 invalid**; `live-20261215-15.ndjson` = 226 lines; `adsb.positions.raw` 31,483 → **31,709 (+226)**; records keyed by hex with `"source":"live"`; budget file holds 5 attempts (445 of 450 left), persisted on volume `adsb_poller-state`.
+- Issues / decisions: (1) The Upper Egypt circle (25.5, 32.5, 250 nm) returned 0 aircraft at 15:41 UTC (sparse receiver coverage there); keep it for now, re-check in Phase 8's 24 h live run. (2) Still open for the owner: ADR-0009 (Proposed) and the 1 ms `event_id` issue (DATA_CONTRACTS §1.5); neither blocks Phase 3.
+- Next: owner commits this log entry and pushes; Phase 3 (real-time pipeline) in a fresh session. Phase 3 needs `flink:2.2.2-java17`, `influxdb:2.7.12`, `grafana/grafana:13.4.0`.
+
+### 2026-12-15 — Phase 2 ingestion (tasks 2.1–2.6) — acceptance 3/4 ✅ (poller run: see entry above)
 - Done: `ingestion/common` (pydantic model v1 = canonical JSON Schema, `event_id`, spool writer with hourly per-producer files + fsync policy + retention, env config, JSON logs, Prometheus metrics); **replayer** `prepare` (streams the split tar once, regional filter, hourly sorted sets, ADR-0009) and `run` (×1–×60, `--start`, `--loop`, `--duration-s`, demo scenarios merged in time order); **poller** (rotating circles, persisted rolling 24 h budget, `Retry-After`, backoff 1 s → 5 min, `User-Agent`, refuses unless `SOURCE_MODE=live`); **Flume** image (Temurin 11.0.33, SHA-512-checked tarball) + `flume.conf` (Taildir → File channel → Kafka, key = hex via `regex_extractor`); compose services `flume` (realtime + batch profiles), `replayer`, `replay-prepare`, `poller` (profile `tools`), volumes `spool`, `flume-data`, `poller-state`; Make targets `replay-prepare`, `replay`, `replay-stop`, `poll`, `ingest-check`, `test`, `lint`, `format`; 92 unit tests; docs (DATA_CONTRACTS §3.4 fix, §1.5 open issue, §5 spool/Flume; RUNBOOK §3, §4.3, §5.1; VERSIONS pins + Flume check; ADR-0009 proposed).
 - Evidence: `make test` → **92 passed**, coverage 97 % total, **100 %** for `api_mapping`, `trace_mapping`, `common/mapping`, `budget`; `make lint` + `make lint-infra` clean. Mapping reproduces the Phase 0 numbers (32,420 trace events, 1 violation; API 31/82/0 events, all valid) and the 4 valid example events byte for byte. `make replay-prepare` equivalent: 57,059 traces / 87.7 M rows → 1,525 aircraft / 615,664 rows in 274 s. `make up PROFILE=realtime` → **8/8 healthy**. Replay ×10, 5 min, `SCENARIO=demo`, Flume restarted + `kill -9` mid-run → `make ingest-check`: **Spool 31483 = Kafka 31483, difference 0**; records keyed by hex, 31,483 unique `event_id`s, 0 invalid, max replay lag 0.87 s.
 - Issues / decisions: (1) DATA_CONTRACTS §3.4's replay shift was only correct at ×1 (events would land in the future at ×10 and be DLQ'd) → `event_ts` follows the wall clock (ADR-0009, **needs owner approval**). (2) Live API: the same position via two circles gets `event_ts` 1 ms apart → different `event_id`s; open decision (DATA_CONTRACTS §1.5). (3) Flume 1.11: env vars are `${env:VAR}`; `flume-ng` forces `-Xmx20m` unless `conf/flume-env.sh` sets `JAVA_OPTS`. (4) Producers write invalid events too (counted); the DLQ is Flink's job. (5) The owner has no API key, so the poller acceptance item becomes "≤ 5 calls with no key", run only with the owner's OK.
