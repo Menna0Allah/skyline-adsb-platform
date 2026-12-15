@@ -69,7 +69,8 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make replay DATE=2026-12-13 SPEED=10` | Replays the prepared day into the spool. Options: `SCENARIO=demo` (7700, rapid descent, holding at +2/+5/+8 min), `START=08:00` (UTC time of day), `DURATION=300` (s), `LOOP=1`, `DETACH=1` (background; stop with `make replay-stop`) |
 | `make poll SOURCE_MODE=live CALLS=5` | Live adsb.lol poller (refuses unless `SOURCE_MODE=live`; counts every call against the persisted daily budget). **Ask the owner first** |
 | `make ingest-check` | Spool line count vs Kafka message count + Flume counters; exit 0 if they differ by ≤ 1 % |
-| `make test` / `make lint` / `make format` | Python unit tests with coverage / ruff + black check / auto-format, in the `adsb/ingestion-dev` image |
+| `make test` / `make lint` / `make format` | Python **and** Java: `test-python` (pytest + coverage in the `adsb/ingestion-dev` image) + `test-java` (`mvn -f streaming/pom.xml -B verify`: unit + MiniCluster tests, shaded jars, spotless check); `lint-*` / `format-*` likewise (ruff + black, spotless). Java uses the WSL JDK 17 + Maven 3.9 |
+| `make reference-data` | Downloads the enrichment reference data (~16 MB: Natural Earth countries, OurAirports, OpenFlights airlines) into `reference-data/` (git-ignored, idempotent, `FORCE=1` to refresh). See `reference-data/README.md` |
 
 **Profiles.** Core services (HDFS, YARN, ZooKeeper, Kafka, Postgres) have no profile, so they always start.
 `PROFILE=realtime|batch|monitoring` adds that group on top (Phases 2–7).
@@ -89,6 +90,10 @@ again on later starts.
   `curl.exe -L -o infra\docker\flume\dist\apache-flume-1.11.0-bin.tar.gz https://dlcdn.apache.org/flume/1.11.0/apache-flume-1.11.0-bin.tar.gz`
   (the Dockerfile checks its SHA-512).
 - An archive day under `data/archive/<date>-prod-0/` (see DATA_CONTRACTS §2), then `make replay-prepare DATE=<date>`.
+
+**Phase 3 prerequisites (once).**
+- Maven dependencies: the first `make test-java` downloads ~300–400 MB into `~/.m2` (WSL); later builds can run offline (`mvn -o`).
+- `make reference-data` (~16 MB). Without it the job cannot enrich; `RealReferenceDataTest` is skipped.
 
 ## 4. Health checks
 

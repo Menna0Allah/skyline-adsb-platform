@@ -239,8 +239,9 @@ No emergency squawks (7500/7600/7700) were in the sampled slice. Emergency test 
 ### 3.1 Schema
 
 - **Canonical file:** [`ingestion/common/schemas/position_event.v1.schema.json`](../ingestion/common/schemas/position_event.v1.schema.json)
-  (JSON Schema draft 2020-12). Python loads it directly. The Maven build of `streaming/common` adds this
-  folder as a resource directory in Phase 3, so **one file** serves both languages and cannot drift.
+  (JSON Schema draft 2020-12). Python loads it directly. The Maven build of `streaming/common` copies it
+  into the jar as `/schemas/position_event.v1.schema.json` (Phase 3), so **one file** serves both languages and cannot drift.
+  Flink validates with networknt `json-schema-validator` (DLQ `error_detail` = its messages, e.g. `$.gs_kt: must have a maximum value of 800`).
 - **Wire format:** one UTF-8 JSON object per line (NDJSON) in the spool file; the same object is the Kafka value
   of `adsb.positions.raw`, with Kafka key = `hex`.
 - **Strict:** `additionalProperties: false`, so unknown fields are a schema violation (→ DLQ).
@@ -429,3 +430,22 @@ Settings on every topic: `cleanup.policy=delete`, `compression.type=producer`, `
 `manifest.json` (counts, bbox, `day_start_ms`, rows per hour) + `hour-HH.ndjson.gz`: event templates (an event
 without `event_ts`, `ingest_ts`, `event_id`) sorted by `(source_event_ts, hex)`. Built by `make replay-prepare`.
 2026-12-13 prod-0: 57,059 traces / 87.7 M rows → **1,525 aircraft / 615,664 rows** in `REGION_BBOX`, 21 MB.
+
+---
+
+## 6. Enrichment (Flink job 1, `streaming/common` `enrich/`, task 3.2)
+
+Every valid event becomes an `EnrichedEvent` = the event + these fields. String values are tag-safe (used as
+InfluxDB tags and Grafana colors). Reference files: `reference-data/README.md` (`make reference-data`).
+
+| Field | Rule | Values |
+|---|---|---|
+| `country_code`, `country_name` | Natural Earth admin-0 1:50m polygon containing the point (JTS R-tree + prepared geometry); `ADM0_A3` code | e.g. `EGY` / `Egypt`; **null over water** |
+| `over_water` | no country polygon contains the point | bool (used by the "signal lost over sea" rule) |
+| `airport_code`, `airport_distance_km` | nearest OurAirports `large_airport` / `medium_airport` within **15 km** (0.5° grid + haversine); code = `icao_code`, else a 4-char `gps_code`, else `ident` | e.g. `HECA`, 3.5; null when none |
+| `airline_icao`, `airline_name` | callsign matching `^[A-Z]{3}[0-9]` → 3-letter prefix; name from OpenFlights (active row wins) | `MSR` / `Egyptair`; registrations as callsigns (`SUGFV`) → null; unknown prefix keeps the code, name null |
+| `alt_band` | `on_ground` → `ground`; `alt_baro_ft` < 10,000 → `lt_10k`; < 25,000 → `10k_25k`; < 35,000 → `25k_35k`; else `gt_35k`; null altitude → `unknown` | 6 values |
+| `phase` | `on_ground` → `ground`; `baro_rate_fpm` > +500 → `climb`; < −500 → `descent`; else `level`; null rate → `unknown` | 5 values |
+
+Notes: 1:50m borders are accurate to a few km, so points on a coast can fall on either side (the 15 km airport
+radius is not affected). Natural Earth draws Northern Cyprus as its own admin-0 unit (`CYN`).

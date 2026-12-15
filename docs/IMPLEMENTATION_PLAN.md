@@ -74,7 +74,7 @@ Acceptance
 
 Tasks
 - [x] 3.1 Maven multi-module `streaming/` (common, sinks, realtime-job, archive-job), Java 17, shaded jars, spotless.
-- [ ] 3.2 `streaming/common`: event POJO, JSON deserializer, schema validator, enrichment utilities (country polygon index, airport KD-tree or grid index, airline lookup, alt band, phase) with unit tests. Reference data loaded from `reference-data/` (download script, not committed).
+- [x] 3.2 `streaming/common`: event POJO, JSON deserializer, schema validator, enrichment utilities (country polygon index, airport KD-tree or grid index, airline lookup, alt band, phase) with unit tests. Reference data loaded from `reference-data/` (download script, not committed).
 - [ ] 3.3 Realtime job operators: validate → DLQ side output, watermarks (60 s), dedupe (keyed state + TTL), enrich, sliding windows (1 min / 15 s), latest-position emitter, alert rules (§3.3 of ARCHITECTURE).
 - [ ] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
 - [ ] 3.5 Kafka sink for `adsb.alerts` (exactly-once) and DLQ sink.
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 3.2 `streaming/common`: event model, parser, validator, enrichment ✅
+- Done: `PositionEvent` + `EnrichedEvent` (Flink POJOs); `EventParser` (JSON → canonical schema v1 via networknt → `event_ts` window [now − 2 h, now + 5 min]; errors `parse_error` / `schema_violation` / `out_of_time_window` with the readable `hex` for the DLQ key); `EventIds` (same sha1 string as Python); `DlqRecord` (DATA_CONTRACTS §3.7); enrichment `CountryIndex` (Natural Earth GeoJSON, JTS STRtree + prepared geometry, holes and MultiPolygons), `AirportIndex` (OurAirports large/medium, 0.5° grid, 15 km), `AirlineLookup` (OpenFlights, active row wins), `AltBand`, `FlightPhase`, `Enricher`, `ReferenceData.load(dir)`. `reference-data/download.sh` + README + `make reference-data` (~16 MB; Natural Earth pinned to v5.1.2, 1:50m). DATA_CONTRACTS §6 (enrichment rules and tag values), RUNBOOK §3 (commands + Phase 3 prerequisites), NOTICE (OpenFlights ODbL).
+- Evidence: `mvn -f streaming/pom.xml -B verify` → **BUILD SUCCESS**; `common` **75 tests, 0 failures, 2 skipped** (`RealReferenceDataTest`, waits for `make reference-data`); the 4 valid fixtures parse and their `event_id`s equal the Python ones; all 8 invalid fixtures → `schema_violation` naming the right field; shellcheck clean on `download.sh`.
+- Issues / decisions: (1) The invalid event fixtures keep the `event_id` of the valid event they were edited from, so id parity is checked on valid fixtures only. (2) Tag values avoid `<`/`>` (`lt_10k`, `gt_35k`). (3) Open for 3.6: how the reference files reach the YARN containers (ship with `yarn.ship-files` or bundle into the jar).
+- Next: owner runs `make reference-data` and the Java tests (real-data test); then 3.4 InfluxDB sink.
 
 ### 2026-12-15 — 3.1 Maven multi-module `streaming/` ✅
 - Done: parent `streaming/pom.xml` (groupId `skyline.adsb`, Java 17 `release`, every version pinned once, Jackson BOM, enforcer JDK 17 + Maven ≥ 3.9, spotless = google-java-format 1.37.0 AOSP checked at `verify`, shade config) + modules `common` (copies the canonical schema from `ingestion/common/schemas/` into the jar; `EventSchema`), `sinks` (empty package), `realtime-job` (skeleton `RealtimeJob`, MiniCluster smoke test), `archive-job` (skeleton, Phase 5). Make targets `test-java`, `lint-java`, `format-java`; `test`/`lint`/`format` now cover Python and Java. VERSIONS.md: Java pins + tooling table; `influxdb-client-java` check closed → 8.0.0.
