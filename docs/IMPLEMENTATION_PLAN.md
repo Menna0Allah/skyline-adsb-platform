@@ -186,6 +186,11 @@ Acceptance ★
 - Next: …
 -->
 
+### 2026-12-15 — ADR-0009 approved
+- Done: owner approved ADR-0009 (replay from a prepared regional set; replayed `event_ts` follows the wall clock). Status set to Accepted in the ADR and the index.
+- Open: the 1 ms `event_id` issue for live mode (DATA_CONTRACTS §1.5) is still undecided; it does not block Phase 3.
+- Next: Phase 3 (real-time pipeline) in a fresh session.
+
 ### 2026-12-15 — Phase 2 acceptance: supervised poller run ✅ (Phase 2 complete)
 - Done: with the owner's OK, `poller --max-calls 5 --interval-s 60` (no key, `SOURCE_MODE=live`), rotating the 3 circles of `ADSB_QUERY_POINTS`.
 - Evidence: 5 attempts, **5 × HTTP 200**, 0 rate-limited, 0 errors; events per call 37 / 73 / 0 / 37 / 79 → **226 written, 0 invalid**; `live-20261215-15.ndjson` = 226 lines; `adsb.positions.raw` 31,483 → **31,709 (+226)**; records keyed by hex with `"source":"live"`; budget file holds 5 attempts (445 of 450 left), persisted on volume `adsb_poller-state`.

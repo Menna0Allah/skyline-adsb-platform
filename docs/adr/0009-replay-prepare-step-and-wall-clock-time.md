@@ -1,6 +1,6 @@
 # ADR-0009: Replay from a prepared regional set, with `event_ts` on the wall clock
 
-- Status: **Proposed** (Phase 2, task 2.2; awaiting owner approval)
+- Status: **Accepted** (approved by the owner 2026-12-15; Phase 2, task 2.2)
 - Date: 2026-12-15
 - Deciders: project owner
 
