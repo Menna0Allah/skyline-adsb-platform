@@ -738,7 +738,10 @@ position; `flight_key` = `hex#start_ts`. Callsign, registration, type = most fre
 smallest). `airline_icao` = prefix of a callsign matching `^[A-Z]{3}[0-9]` (§6). `is_military` = `db_flags` bit 1 on
 any row; `had_emergency` = squawk 7500/7600/7700 or `emergency` ≠ `none` on any row. Origin / destination = nearest
 OurAirports large/medium airport within 15 km (code: `icao_code`, else 4-char `gps_code`, else `ident`, §6) of the
-first / last low position (on the ground or ≤ 3,000 ft); NULL when none. Airports: `hdfs:///data/reference/
+flight's **first** (origin) / **last** (destination) position, only when that position is low (on the ground or
+≤ 3,000 ft); NULL otherwise, so a flight first seen in cruise has no origin and one lost while climbing out of the
+region has no destination (fixed 2026-12-17: the first / last low position *anywhere* in the flight made departures
+"land" at their own airport). Airports: `hdfs:///data/reference/
 ourairports/airports.csv` (`make reference-hdfs`). Because D+1 is missing on the night D runs, flights that land
 after midnight are cut short until D is built again: the nightly DAG also rebuilds D-1.
 

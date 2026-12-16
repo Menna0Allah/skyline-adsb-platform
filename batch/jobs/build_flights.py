@@ -13,9 +13,12 @@ real end, once D+1 exists. The nightly DAG therefore also rebuilds D-1 (DATA_CON
 Per flight: callsign / registration / type = the most frequent value (ties: the smallest);
 airline = 3-letter ICAO prefix of a callsign like ``MSR123`` (registrations used as callsigns give
 NULL, DATA_CONTRACTS §6); military = ``db_flags`` bit 1 on any row; emergency = squawk
-7500/7600/7700 or an ``emergency`` other than ``none`` on any row. Origin / destination = the
-nearest large or medium airport within 15 km of the first / last *low* position (on the ground or
-≤ 3,000 ft), else NULL.
+7500/7600/7700 or an ``emergency`` other than ``none`` on any row. Origin = the nearest large or
+medium airport within 15 km of the flight's **first** position, destination = the same for its
+**last** position, each only when that position is *low* (on the ground or ≤ 3,000 ft), else NULL.
+(Until 2026-12-17 the first / last low position *anywhere* in the flight was used: a departure that
+left the region still climbing got its own climb-out as destination, e.g. 657 "LLBG-LLBG" style
+flights above 10,000 ft on 2026-12-13.)
 """
 
 from __future__ import annotations
@@ -63,37 +66,40 @@ def sessionize(positions: DataFrame) -> DataFrame:
 def flight_rows(sessions: DataFrame, airport_list: DataFrame) -> DataFrame:
     """One row per (hex, flight_no) with every ``flights`` column."""
     key = ["hex", "flight_no"]
-    pos = F.struct("lat", "lon")
+    is_low = F.coalesce(F.col("on_ground"), F.lit(False)) | (F.col("alt_baro_ft") <= LOW_ALT_FT)
+    pos = F.struct("lat", "lon", F.coalesce(is_low, F.lit(False)).alias("low"))
     emergency_row = F.col("squawk").isin(*EMERGENCY_SQUAWKS) | (
         F.col("emergency").isNotNull() & (F.col("emergency") != "none")
     )
-    base = sessions.groupBy(*key).agg(
-        F.min("event_ts").alias("start_ts"),
-        F.max("event_ts").alias("end_ts"),
-        F.count(F.lit(1)).alias("positions"),
-        F.max("alt_baro_ft").alias("max_alt_ft"),
-        F.min_by(pos, "event_ts").alias("_first"),
-        F.max_by(pos, "event_ts").alias("_last"),
-        most_frequent("flight").alias("callsign"),
-        most_frequent("registration").alias("registration"),
-        most_frequent("aircraft_type").alias("aircraft_type"),
-        F.max(F.coalesce((F.col("db_flags").bitwiseAND(1) == 1), F.lit(False))).alias(
-            "is_military"
-        ),
-        F.max(F.coalesce(emergency_row, F.lit(False))).alias("had_emergency"),
-    )
+    base = (
+        sessions.groupBy(*key)
+        .agg(
+            F.min("event_ts").alias("start_ts"),
+            F.max("event_ts").alias("end_ts"),
+            F.count(F.lit(1)).alias("positions"),
+            F.max("alt_baro_ft").alias("max_alt_ft"),
+            F.min_by(pos, "event_ts").alias("_first"),
+            F.max_by(pos, "event_ts").alias("_last"),
+            most_frequent("flight").alias("callsign"),
+            most_frequent("registration").alias("registration"),
+            most_frequent("aircraft_type").alias("aircraft_type"),
+            F.max(F.coalesce((F.col("db_flags").bitwiseAND(1) == 1), F.lit(False))).alias(
+                "is_military"
+            ),
+            F.max(F.coalesce(emergency_row, F.lit(False))).alias("had_emergency"),
+        )
+        .persist(StorageLevel.MEMORY_AND_DISK)
+    )  # read again for the airport lookups below
 
-    low = sessions.where(F.col("on_ground") | (F.col("alt_baro_ft") <= LOW_ALT_FT))
-    ends = low.groupBy(*key).agg(
-        F.min_by(pos, "event_ts").alias("_lo_first"), F.max_by(pos, "event_ts").alias("_lo_last")
-    )
-    ends = ends.select(
+    # Airports only where the flight starts / ends low: not from a climb-out or an approach
+    # in the middle of a flight that was first seen, or last seen, at altitude.
+    ends = base.select(
         *key,
-        F.col("_lo_first.lat").alias("o_lat"),
-        F.col("_lo_first.lon").alias("o_lon"),
-        F.col("_lo_last.lat").alias("d_lat"),
-        F.col("_lo_last.lon").alias("d_lon"),
-    ).persist(StorageLevel.MEMORY_AND_DISK)
+        F.when(F.col("_first.low"), F.col("_first.lat")).alias("o_lat"),
+        F.when(F.col("_first.low"), F.col("_first.lon")).alias("o_lon"),
+        F.when(F.col("_last.low"), F.col("_last.lat")).alias("d_lat"),
+        F.when(F.col("_last.low"), F.col("_last.lon")).alias("d_lon"),
+    )
     origin = airports.nearest_airport(ends, airport_list, key, "o_lat", "o_lon", "origin_icao")
     destination = airports.nearest_airport(
         ends, airport_list, key, "d_lat", "d_lon", "destination_icao"

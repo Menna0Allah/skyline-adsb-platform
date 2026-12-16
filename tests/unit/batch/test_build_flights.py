@@ -75,9 +75,22 @@ def test_origin_destination_and_attributes(spark, tmp_path: Path) -> None:
             # never low: no origin, no destination; a registration as callsign has no airline
             pos("cccccc", NOON, flight="SUGFV", emergency="none"),
             pos("cccccc", NOON + MIN, flight="SUGFV"),
+            # departs HECA and leaves the region still climbing: origin only, the climb-out over
+            # HECA is not its destination
+            pos("dddddd", NOON, at=HECA, alt=0, ground=True),
+            pos("dddddd", NOON + MIN, at=(30.13, 31.40), alt=2000),
+            pos("dddddd", NOON + 8 * MIN, alt=25000),
+            # first seen in cruise, descends and lands at HEAX: destination only; the low report
+            # near HECA in the middle (a go-around elsewhere) is neither
+            pos("eeeeee", NOON, alt=33000),
+            pos("eeeeee", NOON + 5 * MIN, at=HECA, alt=2800),
+            pos("eeeeee", NOON + 10 * MIN, alt=12000),
+            pos("eeeeee", NOON + 30 * MIN, at=HEAX, alt=0, ground=True),
         ],
     )
-    b, c = flights(spark, tmp_path)
+    b, c, d, e = flights(spark, tmp_path)
+    assert (d.origin_icao, d.destination_icao) == ("HECA", None)
+    assert (e.origin_icao, e.destination_icao) == (None, "HEAX")
     assert (b.origin_icao, b.destination_icao) == ("HECA", "HEAX")  # HEAX: from gps_code
     assert (b.callsign, b.airline_icao) == ("MSR123", "MSR")  # most frequent callsign
     assert (b.registration, b.aircraft_type) == ("SU-GDZ", "B738")
