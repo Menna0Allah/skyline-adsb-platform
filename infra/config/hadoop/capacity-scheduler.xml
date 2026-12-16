@@ -1,0 +1,55 @@
+<?xml version="1.0"?>
+<!--
+  YARN CapacityScheduler: one queue (root.default) with the whole cluster.
+
+  Replaces the image's capacity-scheduler.xml (entrypoint.sh copies every *.xml
+  from infra/config/hadoop into HADOOP_CONF_DIR).
+
+  Why this file exists: the image's default lets ApplicationMasters use only 10 %
+  of the queue (6144 MB -> 768 MB). Flink job 2's JobManager (768 MB) then fills
+  that limit and every Spark job's AM (1280 MB) waits in ACCEPTED with
+  "Queue's AM resource limit exceeded". 50 % leaves room for the long-running
+  Flink AM(s) plus one Spark AM, which is all the nightly DAG needs (it runs
+  one Spark job at a time).
+-->
+<configuration>
+  <property>
+    <name>yarn.scheduler.capacity.maximum-am-resource-percent</name>
+    <value>0.5</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.resource-calculator</name>
+    <value>org.apache.hadoop.yarn.util.resource.DefaultResourceCalculator</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.root.queues</name>
+    <value>default</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.root.default.capacity</name>
+    <value>100</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.root.default.maximum-capacity</name>
+    <value>100</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.root.default.user-limit-factor</name>
+    <value>1</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.root.default.state</name>
+    <value>RUNNING</value>
+  </property>
+
+  <property>
+    <name>yarn.scheduler.capacity.node-locality-delay</name>
+    <value>40</value>
+  </property>
+</configuration>

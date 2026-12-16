@@ -6,6 +6,8 @@ The connection starts in **[Pipeline.java](../streaming/realtime-job/src/main/ja
 
 This guide describes the existing implementation. The plan records Phase 4 acceptance as passed on 2026-12-16. **★ marks the most important files to study first.** See the [Phase 3 reference](PHASE_3_REFERENCE.md) for the shared processing stages.
 
+The [Phase 5 reference](PHASE_5_REFERENCE.md) covers the independent archive job that reads the same Kafka topic and stores full report records in HDFS for Hive, alongside this phase's HBase state and flight summaries.
+
 ## 1. Where the phases connect
 
 ```text

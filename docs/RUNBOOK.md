@@ -91,6 +91,9 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make reference-hdfs` | Streams `reference-data/ourairports/airports.csv` (after `make reference-data`) into `hdfs:///data/reference/ourairports/` for `build_flights`. Idempotent |
 | `make spark-logs APP=application_…` | stdout of every container of a finished application (`yarn logs`). In cluster mode the driver's prints end up here, not in Airflow's task log |
 | `make airflow CMD="…"` | Airflow CLI in the scheduler, e.g. `CMD="dags list"`, `CMD="dags test adsb_smoke"` |
+| `make airflow CMD="dags test adsb_daily -c '{\"day\": \"2026-12-13\"}'"` | The whole nightly chain for one day, in the scheduler (no UI run, no catchup). Needs that day's release in `data/archive/<day>-prod-0/` (with `ADSB_ARCHIVE_DOWNLOAD=off`, the default). ~15 min for one regional day |
+| `make airflow CMD="dags test adsb_hourly_partitions"` | MSCK of the two raw live tables, as every hour at :15 |
+| `make test-dags` | DAG checks inside the Airflow image (parse, task order, templates, sensors, alert fallback); no DB, network or cluster |
 | `make airflow-check` | Airflow version + the spark/hive/slack providers, no DAG import errors, HiveServer2 `show databases` contains `adsb`, `spark_default` = yarn/cluster: `check … OK` per line, `airflow-check: all checks OK` |
 | `make beeline` | SQL on HiveServer2 as HDFS user `hadoop`: interactive, `make beeline SQL="show databases"`, or a file piped in (`make beeline < batch/sql/x.sql`) |
 | `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
@@ -352,4 +355,36 @@ again into new files; the half-written file of the dead run stays hidden and is 
 - Empty panels in a browser tab that is in the background are normal: Grafana draws only visible panels.
 - "Aircraft now", "Military now" and the altitude-band chart come from 1 min windows and lag the map by up to
   ~75 s (ADR-0008); the map, alerts and movements do not wait for windows.
+
+## 7. Nightly batch (Airflow, task 6.4)
+
+DAGs start **paused** (`AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION`). `adsb_daily` has `catchup=True` from
+`ADSB_DAILY_START`: unpausing it schedules **one run per day since then**, each waiting up to 12 h for its release
+(one run at a time). Put the days in `data/archive/` first (or set the start), then unpause.
+
+| Setting (`.env`) | Default | Meaning |
+|---|---|---|
+| `ADSB_ARCHIVE_DOWNLOAD` | `off` | `off`: wait for files you put in `data/archive/<day>-<instance>/`. `on`: download from GitHub (~3.2 GB per day and instance; resumable `.part` files) — also set `ARCHIVE_MOUNT_MODE=rw` and recreate the Airflow containers |
+| `ADSB_OFFICIAL_INSTANCES` | `prod-0` | comma list (`prod-0,staging-0,mlatonly-0`); each adds an ingest task and its download |
+| `ADSB_REQUIRE_LIVE` | `off` | `on`: wait (≤ 6 h) for all 24 `raw/live` hours of the day before cleaning |
+| `ADSB_DAILY_START` | `2026-12-13` | first data day of the schedule |
+
+Day: a run at 03:00 UTC processes the day before; `dag_run.conf {"day": "YYYY-MM-DD"}` picks one. Failures:
+retries 3 (5 → 10 → 20 min), then Slack (`SLACK_WEBHOOK_URL`; empty = log only); a run not done 8 h after it was
+queued also alerts (Airflow 3 Deadline Alert, the successor of SLAs). A red `run_checks` = a data-quality `error`
+check: read why with the beeline query of DATA_CONTRACTS §12, fix, then clear the task. Ingest runs with **one**
+executor in the DAG so it fits next to Flink job 2 in the 6 GB YARN pool.
+
+**Stopping a `dags test`.** Ctrl+C stops only `docker compose exec` on your side; the test keeps running in the
+scheduler and keeps submitting Spark jobs. Find and stop it:
+`docker compose --env-file .env -f infra/docker-compose.yml exec -T airflow-scheduler ps -eo pid,etime,args | grep "dags test"`,
+then `… exec -T airflow-scheduler kill <PID>` (a Spark app already on YARN finishes or is killed with
+`yarn application -kill`). Task results of a test run: `make airflow CMD="tasks states-for-dag-run adsb_daily <run_id>"`.
+
+**YARN AM limit.** `infra/config/hadoop/capacity-scheduler.xml` lets ApplicationMasters use 50 % of the queue
+(the image default 10 % = 768 MB is filled by Flink job 2's JobManager alone, and Spark AMs then wait in
+`ACCEPTED` with `Queue's AM resource limit exceeded`). After changing it:
+`docker compose … restart resourcemanager nodemanager` (kills running YARN apps: stop job 2 with a savepoint
+first), check `curl -s http://localhost:8088/ws/v1/cluster/scheduler | grep -o '"maxAMLimitPercentage":[0-9.]*'`
+→ `50.0` for `default`.
 

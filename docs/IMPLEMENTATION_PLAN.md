@@ -129,9 +129,9 @@ Acceptance
 
 Tasks
 - [x] 6.1 Airflow container(s) (LocalExecutor, Postgres DB), `spark-client` image able to `spark-submit --master yarn`, Slack webhook from env.
-- [ ] 6.2 Spark jobs in `batch/jobs/` with `--dt` and local-mode tests: `ingest_official`, `clean_positions`, `build_flights`, `daily_kpis`, `reconcile`, `compact_small_files`, `publish_kpis`.
-- [ ] 6.3 `batch/quality/`: checks (row count > threshold, null ratio, ranges, duplicate rate < 0.5%, freshness) writing to `dq_results`; DAG fails on breach.
-- [ ] 6.4 DAG `adsb_daily` + DAG `adsb_hourly_partitions`; retries, SLA, failure callback.
+- [x] 6.2 Spark jobs in `batch/jobs/` with `--dt` and local-mode tests: `ingest_official`, `clean_positions`, `build_flights`, `daily_kpis`, `reconcile`, `compact_small_files`, `publish_kpis`.
+- [x] 6.3 `batch/quality/`: checks (row count > threshold, null ratio, ranges, duplicate rate < 0.5%, freshness) writing to `dq_results`; DAG fails on breach.
+- [x] 6.4 DAG `adsb_daily` + DAG `adsb_hourly_partitions`; retries, SLA, failure callback.
 - [ ] 6.5 Backfill the last 30 days (ask me before downloading; filter to region immediately and delete staging tars).
 - [ ] 6.6 Grafana **Trends** dashboard on `adsb_daily`.
 
@@ -185,6 +185,16 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 6.4 DAGs `adsb_daily` + `adsb_hourly_partitions` ✅
+- Done: `dags/adsb_daily.py` (CronTriggerTimetable 03:00 UTC, D = run date − 1 or `dag_run.conf.day`, catchup, 1 active run, 16 tasks in one line so one Spark job runs at a time: release sensor → download (opt-in) → ingest per instance (1 executor) → live sensor (opt-in) → clean → flights → reconcile → kpis → `run_checks` → publish → D-1 refresh behind a ShortCircuit (WebHDFS: clean D-1 exists) → MSCK all daily tables (`none_failed`) → compaction), `dags/adsb_hourly_partitions.py` (:15 hourly, MSCK raw live). `dags/adsb_lib/`: `settings` (env switches), `alerts` (Slack webhook or log; task failure + Deadline Alert 8 h), `hdfs` (WebHDFS exists/list), `hive` (MSCK), `spark` (`batch/<pkg>/<job>.py` paths). `batch/common/official_release.py` (stdlib: release on disk, GitHub release assets, resumable `.part` download with size check). Compose: Airflow `PYTHONPATH=/opt/adsb`, `data/archive` mount (`ARCHIVE_MOUNT_MODE`, ro by default), `ADSB_*` switches; `.env.example`. `make test-dags` (`tests/dags/check_dags.py`, plain asserts in the Airflow image), part of `make test`. Docs: RUNBOOK §7 + commands, ARCHITECTURE §3.7, CLAUDE.md §8.
+- Decision (owner, 2026-12-16): archive download **off** by default (~3.2 GB/day/instance at ~0.25 MB/s ≈ 3.5 h); only `prod-0`; live wait off in development.
+- Evidence (mine): `make test-dags` → `check_dags: all checks passed` (no import errors; exact task order, no fan-out; templates yesterday / conf day / D-1; token not in `conf`; sensors with and without the release; alerts without Slack never raise). `make test-batch` **44 passed** (+3 release: on-disk/in-progress, resumed download with `Range`, nothing re-downloaded, 404 = not published). `make test-python` 116; lint clean.
+- Evidence (owner's cluster, `dags test adsb_daily -c '{"day": "2026-12-13"}'`): run `manual__2026-12-16T20:44:54` → all 16 tasks done: 12 `success`, `previous_day_exists` `success` with its 3 D-1 tasks `skipped` (no clean 2026-12-12) ; ingest 8 min with 1 executor, clean 3 min, flights 2.5 min, reconcile 2 min, kpis 2 min, checks 2 min, publish 1 min, MSCK 5 s, compaction 40 s; whole chain 21 min. Release sensor found the day on disk at once; download skipped (`ADSB_ARCHIVE_DOWNLOAD=off`); live sensor skipped (`ADSB_REQUIRE_LIVE=off`).
+- Issue: Ctrl+C on `make airflow CMD="dags test …"` stops only the local `docker compose exec`; the `dags test` process in the scheduler keeps running. The first run (`manual__2026-12-16T20:00:26`) finished on its own in parallel with the second (all tasks `success`), both writing 2026-12-13 — harmless here because every job overwrites its day, but RUNBOOK §7 now says how to stop it.
+- Issue: every Spark AM waited in `ACCEPTED` with `Queue's AM resource limit exceeded` (AM limit 768 MB = the image default `maximum-am-resource-percent` 0.1 of 6144 MB; a Spark AM asks 1280 MB, Flink job 2's JobManager 768 MB). Fix: `infra/config/hadoop/capacity-scheduler.xml` (one `default` queue, AM limit 0.5), rendered by the Hadoop entrypoint like the site files. After `restart resourcemanager nodemanager`: RM REST `maxAMLimitPercentage 50.0`. Job 2 (found stopped) resubmitted from `savepoint-332d4a-990cf12ab10d` → `application_1797455203162_0001` RUNNING.
+- Evidence: `dags test adsb_hourly_partitions` → `register_live_partitions` success in 9 s, `{'raw_live_positions': 8, 'raw_live_invalid': 6}` partitions. Idempotency after three writes of 2026-12-13 (6.2b by hand + two parallel DAG runs): beeline `flights` **3,288**; `daily_kpis` totals identical to 6.2b (aircraft 1,525, flights 3,288, positions 615,631, emergency 2, military 68, avg duration 32.33 min).
+- Next: 6.5 backfill (ask the owner before any download).
 
 ### 2026-12-16 — 6.3 data-quality checks ✅
 - Done: `batch/quality/checks.py` (19 checks as data: table, name, comparator, threshold, severity; pure `judge`; an unmeasurable value fails; `--threshold` overrides), `batch/quality/run_checks.py` (Spark job `data_quality`: one aggregation per table, results written to `dq_results/dt=D` first, then exit 1 on a failed `error` check), `make dq DT=…`, `daily_kpis.TOTALS`. DATA_CONTRACTS §12 (check table generated from `CHECKS`), RUNBOOK, CLAUDE.md §8.

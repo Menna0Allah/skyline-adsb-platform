@@ -72,6 +72,14 @@ x-airflow: &airflow
     HADOOP_USER_NAME: hadoop
     # Region of ingest_official, passed to the job's driver (adsb_lib.spark, ADR-0014)
     REGION_BBOX: ${REGION_BBOX:?set in .env}
+    # adsb_daily (task 6.4): batch/ and ingestion/ importable by the DAG tasks; archive download is
+    # opt-in (~3.2 GB per day and instance; off = the DAG waits for days you put in data/archive/)
+    PYTHONPATH: /opt/adsb
+    ARCHIVE_DIR: /data/archive
+    ADSB_ARCHIVE_DOWNLOAD: ${ADSB_ARCHIVE_DOWNLOAD:-off}
+    ADSB_OFFICIAL_INSTANCES: ${ADSB_OFFICIAL_INSTANCES:-prod-0}
+    ADSB_REQUIRE_LIVE: ${ADSB_REQUIRE_LIVE:-off}
+    ADSB_DAILY_START: ${ADSB_DAILY_START:-2026-12-13}
     # publish_kpis → InfluxDB adsb_daily (added to the driver at run time only, adsb_lib.spark)
     INFLUXDB_URL: ${INFLUXDB_URL:-http://influxdb:8086}
     INFLUXDB_ORG: ${INFLUXDB_ORG:-adsb}
@@ -109,6 +117,8 @@ x-airflow: &airflow
     - ../dags:/opt/airflow/dags:ro
     - ../batch:/opt/adsb/batch:ro                                # Spark jobs, submitted by the DAGs
     - ../ingestion:/opt/adsb/ingestion:ro                        # trace mapping, packed into the code zip
+    # read-only unless ADSB_ARCHIVE_DOWNLOAD=on (then set ARCHIVE_MOUNT_MODE=rw)
+    - ../data/archive:/data/archive:${ARCHIVE_MOUNT_MODE:-ro}
     - ./config/hadoop:/opt/adsb/conf/hadoop:ro                   # rendered into HADOOP_CONF_DIR
     - ./config/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
     - *adsb-scripts

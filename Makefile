@@ -29,7 +29,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: dq help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: dq test-dags help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -205,7 +205,7 @@ lookup: env-check ## Latest state + last 5 flights of one aircraft from HBase RE
 reference-data: ## Download enrichment reference data (~16 MB, idempotent; FORCE=1 to refresh)
 	@bash reference-data/download.sh
 
-test: test-python test-batch test-java ## Run all unit tests (Python, PySpark, Java)
+test: test-python test-batch test-dags test-java ## Run all unit tests (Python, PySpark, DAGs, Java)
 
 test-python: ## Python unit tests (in the ingestion dev image)
 	$(PY_DEV_BUILD)
@@ -214,6 +214,10 @@ test-python: ## Python unit tests (in the ingestion dev image)
 test-batch: ## PySpark unit tests (Spark local mode, Python 3.12; batch/)
 	$(SPARK_DEV_BUILD)
 	$(SPARK_DEV_RUN) pytest tests/unit/batch
+
+test-dags: ## Airflow DAG checks in the Airflow image (parse, task order, templates; no DB or network)
+	docker run --rm -v "$(CURDIR):/opt/adsb" -w /opt/adsb --entrypoint python adsb/airflow:3.4.1 \
+	  tests/dags/check_dags.py
 
 test-java: ## Java: compile, unit + MiniCluster tests, shaded jars, format check (mvn verify)
 	$(MVN) verify

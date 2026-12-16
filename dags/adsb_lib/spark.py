@@ -88,16 +88,17 @@ def spark_job(
     application_args: list[str] | None = None,
     **kwargs: Any,
 ) -> SparkSubmitOperator:
-    """Spark task for ``batch/jobs/<job>.py``; ``kwargs`` go to ``SparkSubmitOperator``."""
+    """Spark task for ``batch/jobs/<job>.py`` (or ``batch/<job>.py`` when ``job`` has a ``/``, e.g.
+    ``quality/run_checks``); ``kwargs`` go to ``SparkSubmitOperator``."""
     conf = {"spark.yarn.appMasterEnv.REGION_BBOX": os.environ.get("REGION_BBOX", "")}
     conf.update(kwargs.pop("conf", None) or {})
     return AdsbSparkSubmitOperator(
         task_id=task_id,
         conn_id=SPARK_CONN_ID,
-        application=f"{BATCH_DIR}/jobs/{job}.py",
+        application=f"{BATCH_DIR}/{job}.py" if "/" in job else f"{BATCH_DIR}/jobs/{job}.py",
         application_args=application_args or [],
         conf=conf,
-        name=f"adsb-{job.replace('_', '-')}",
+        name=f"adsb-{job.rsplit('/', 1)[-1].replace('_', '-')}",
         yarn_track_via_rm_api=True,
         influx=job == "publish_kpis",
         status_poll_interval=STATUS_POLL_INTERVAL_S,

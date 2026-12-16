@@ -144,6 +144,10 @@ Order as built (task 6.2b, DATA_CONTRACTS §11.2): `reconcile` (9) runs **before
 coverage %, and `build_flights` also rebuilds D-1 (flights that landed after midnight). Reconcile results live in their
 own table `adsb.reconcile`.
 
+As built (task 6.4, `dags/adsb_daily.py`, RUNBOOK §7): steps 1–2 only download with `ADSB_ARCHIVE_DOWNLOAD=on`
+(~3.2 GB per day and instance); by default the sensor waits for the release on disk. Step 4 waits only with
+`ADSB_REQUIRE_LIVE=on`. Spark jobs run one at a time; after `publish_kpis` the D-1 flights/KPIs are rebuilt.
+
 Hourly DAG `adsb_hourly_partitions`: register the new live partition in Hive.
 Failure callback → Slack webhook. Retries 3 with exponential backoff.
 
