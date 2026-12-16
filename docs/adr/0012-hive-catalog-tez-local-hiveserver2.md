@@ -1,6 +1,6 @@
 # ADR-0012: Hive is the catalog; HiveServer2 runs its queries in Tez local mode
 
-- Status: **Proposed** (task 5.2; the owner accepts it with the task)
+- Status: **Accepted** (owner, 2026-12-16, task 5.2)
 - Date: 2026-12-16
 - Deciders: project owner
 
