@@ -17,6 +17,7 @@ DIRS=(
   "/data|775"
   "/data/raw|775"
   "/data/raw/live|775"          # Flink job 2 (hdfs-archiver), Parquet
+  "/data/raw/live_invalid|775"  # Flink job 2: rejected records, Parquet
   "/data/raw/official|775"      # Spark ingest_official
   "/data/clean|775"
   "/data/clean/positions|775"   # deduplicated union

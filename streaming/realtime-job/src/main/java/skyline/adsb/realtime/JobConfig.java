@@ -4,12 +4,12 @@ import java.io.Serializable;
 import java.time.Duration;
 import java.util.HashMap;
 import java.util.Map;
+import skyline.adsb.common.config.JobArgs;
 
 /**
- * Settings of the realtime job. Each value comes from a program argument ({@code --name value} or
- * {@code --name=value}), else from an environment variable, else a default. On YARN the job runs in
- * a container without the client's environment, so {@code make submit-realtime} passes them as
- * arguments (task 3.6). {@link #toString()} hides the InfluxDB token.
+ * Settings of the realtime job, resolved by {@link JobArgs}: program argument, else environment
+ * variable, else default. {@code make submit-realtime} passes them as arguments (task 3.6). {@link
+ * #toString()} hides the InfluxDB token.
  */
 public final class JobConfig implements Serializable {
 
@@ -72,30 +72,7 @@ public final class JobConfig implements Serializable {
                     Map.entry("flight-update-interval-s", "60"));
 
     public static JobConfig from(String[] args, Map<String, String> env) {
-        Map<String, String> v = new HashMap<>(DEFAULTS);
-        ENV.forEach(
-                (name, var) -> {
-                    String value = env.get(var);
-                    if (value != null && !value.isBlank()) {
-                        v.put(name, value);
-                    }
-                });
-        for (int i = 0; i < args.length; i++) {
-            String a = args[i];
-            if (!a.startsWith("--")) {
-                throw new IllegalArgumentException("Unexpected argument: " + a);
-            }
-            String name = a.substring(2);
-            int eq = name.indexOf('=');
-            if (eq >= 0) {
-                v.put(name.substring(0, eq), name.substring(eq + 1));
-            } else if (i + 1 < args.length) {
-                v.put(name, args[++i]);
-            } else {
-                throw new IllegalArgumentException("Missing value for --" + name);
-            }
-        }
-        return new JobConfig(v);
+        return new JobConfig(JobArgs.resolve(args, env, ENV, DEFAULTS));
     }
 
     /** For tests: defaults plus the given overrides. */

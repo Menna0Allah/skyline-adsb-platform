@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
 # Manage the platform's Flink jobs on YARN (application mode).
 # Runs INSIDE the flink-client container (infra/docker/flink-client):
-#   make submit-realtime [FROM=<savepoint/checkpoint path>]   build + submit Flink job 1
-#   make stop-realtime                                       stop with a savepoint
-#   make status-realtime                                     YARN state, job state, checkpoints, counters
+#   make submit-realtime|submit-archive [FROM=<savepoint/checkpoint path>]   build + submit
+#   make stop-realtime|stop-archive          stop with a savepoint
+#   make status-realtime|status-archive      YARN state, job state, checkpoints, counters
+#                                            (archive: also the newest Parquet files on HDFS)
 #
-#   flink-job.sh submit|stop|status realtime
+#   flink-job.sh submit|stop|status realtime|archive
+#
+# Job 1 realtime-metrics: memory and parallelism from infra/config/flink/config.yaml.
+# Job 2 hdfs-archiver: stateless apart from Kafka offsets and open files, so smaller containers,
+# 1 slot (parallelism 1: fewer, larger Parquet files) and the heap state backend.
 #
 # Settings come from the container environment (compose, from .env). The InfluxDB token is
 # passed as the JobManager's environment variable: Flink hides config keys containing "token"
@@ -28,7 +33,11 @@ case "$job" in
     APP_NAME=realtime-metrics
     JAR_DIR=/opt/adsb/jobs/realtime-job
     ;;
-  *) fail "unknown job '$job' (known: realtime)" ;;
+  archive)
+    APP_NAME=hdfs-archiver
+    JAR_DIR=/opt/adsb/jobs/archive-job
+    ;;
+  *) fail "unknown job '$job' (known: realtime, archive)" ;;
 esac
 
 # Flink finds the YARN/HDFS client classes through HADOOP_CLASSPATH.
@@ -56,38 +65,71 @@ json_str() { grep -o "\"$1\":\"[^\"]*\"" | head -1 | cut -d'"' -f4; }
 submit() {
   local running jar restore=()
   running=$(app_id)
-  [[ -z "$running" ]] || fail "$APP_NAME is already on YARN as $running (make stop-realtime first)"
+  [[ -z "$running" ]] || fail "$APP_NAME is already on YARN as $running (make stop-$job first)"
 
   jar=$(find "$JAR_DIR" -maxdepth 1 -name '*.jar' ! -name 'original-*' | head -1)
-  [[ -n "$jar" ]] || fail "no job jar in $JAR_DIR (the Makefile builds it: make submit-realtime)"
-  [[ -f "$REFERENCE_DATA/ourairports/airports.csv" ]] || fail "reference data missing: run make reference-data"
-  [[ -n "${INFLUXDB_TOKEN:-}" && "$INFLUXDB_TOKEN" != change-me ]] || fail "INFLUXDB_TOKEN not set: run make influx-setup"
+  [[ -n "$jar" ]] || fail "no job jar in $JAR_DIR (the Makefile builds it: make submit-$job)"
   if [[ -n "${FROM:-}" ]]; then
     restore=(-s "$FROM")
     echo "restoring state from $FROM"
   fi
 
+  local opts=() args=()
+  case "$job" in
+    realtime)
+      [[ -f "$REFERENCE_DATA/ourairports/airports.csv" ]] || fail "reference data missing: run make reference-data"
+      [[ -n "${INFLUXDB_TOKEN:-}" && "$INFLUXDB_TOKEN" != change-me ]] || fail "INFLUXDB_TOKEN not set: run make influx-setup"
+      opts=(
+        -Dyarn.ship-files="$REFERENCE_DATA"
+        -Dcontainerized.master.env.INFLUXDB_TOKEN="$INFLUXDB_TOKEN"
+      )
+      args=(
+        --kafka-bootstrap "$KAFKA_BOOTSTRAP_SERVERS"
+        --topic-raw "$KAFKA_TOPIC_RAW"
+        --topic-dlq "$KAFKA_TOPIC_DLQ"
+        --topic-alerts "$KAFKA_TOPIC_ALERTS"
+        --influx-url "$INFLUXDB_URL"
+        --influx-org "$INFLUXDB_ORG"
+        --influx-bucket "$INFLUXDB_BUCKET_LIVE"
+        --window-size-s "$WINDOW_SIZE_S"
+        --window-slide-s "$WINDOW_SLIDE_S"
+        --watermark-ooo-s "$WATERMARK_OUT_OF_ORDERNESS_S"
+        --hbase-bootstrap "$HBASE_BOOTSTRAP_SERVERS"
+        --hbase-table-aircraft "$HBASE_TABLE_AIRCRAFT"
+        --hbase-table-flights "$HBASE_TABLE_FLIGHTS"
+        --reference-data-dir "$(basename "$REFERENCE_DATA")"
+      )
+      ;;
+    archive)
+      if ! hdfs dfs -test -d "$ARCHIVE_OUTPUT_PATH" || ! hdfs dfs -test -d "$ARCHIVE_INVALID_PATH"; then
+        fail "HDFS folders missing: run make hdfs-init"
+      fi
+      opts=(
+        -Djobmanager.memory.process.size="$ARCHIVE_JM_MEMORY"
+        -Dtaskmanager.memory.process.size="$ARCHIVE_TM_MEMORY"
+        -Dtaskmanager.memory.managed.size=0
+        -Dtaskmanager.numberOfTaskSlots=1
+        -Dparallelism.default=1
+        -Dstate.backend.type=hashmap
+      )
+      args=(
+        --kafka-bootstrap "$KAFKA_BOOTSTRAP_SERVERS"
+        --topic-raw "$KAFKA_TOPIC_RAW"
+        --output-path "$ARCHIVE_OUTPUT_PATH"
+        --invalid-path "$ARCHIVE_INVALID_PATH"
+        --checkpoint-interval-s "$ARCHIVE_CHECKPOINT_INTERVAL_S"
+        --starting-offsets "$ARCHIVE_STARTING_OFFSETS"
+      )
+      ;;
+  esac
+
   echo "submitting $APP_NAME ($(basename "$jar")) to YARN…"
   flink run -t yarn-application --detached \
     -Dyarn.application.name="$APP_NAME" \
-    -Dyarn.ship-files="$REFERENCE_DATA" \
-    -Dcontainerized.master.env.INFLUXDB_TOKEN="$INFLUXDB_TOKEN" \
+    "${opts[@]}" \
     "${restore[@]}" \
     "$jar" \
-    --kafka-bootstrap "$KAFKA_BOOTSTRAP_SERVERS" \
-    --topic-raw "$KAFKA_TOPIC_RAW" \
-    --topic-dlq "$KAFKA_TOPIC_DLQ" \
-    --topic-alerts "$KAFKA_TOPIC_ALERTS" \
-    --influx-url "$INFLUXDB_URL" \
-    --influx-org "$INFLUXDB_ORG" \
-    --influx-bucket "$INFLUXDB_BUCKET_LIVE" \
-    --window-size-s "$WINDOW_SIZE_S" \
-    --window-slide-s "$WINDOW_SLIDE_S" \
-    --watermark-ooo-s "$WATERMARK_OUT_OF_ORDERNESS_S" \
-    --hbase-bootstrap "$HBASE_BOOTSTRAP_SERVERS" \
-    --hbase-table-aircraft "$HBASE_TABLE_AIRCRAFT" \
-    --hbase-table-flights "$HBASE_TABLE_FLIGHTS" \
-    --reference-data-dir "$(basename "$REFERENCE_DATA")" \
+    "${args[@]}" \
     2>&1 | grep -E 'Submitted application|Found Web Interface|ERROR|Exception' || true
 
   local id jid=""
@@ -107,7 +149,7 @@ submit() {
     sleep 5
   done
   [[ -n "$jid" ]] || fail "job not RUNNING after 120 s: check the Flink UI"
-  echo "Flink job:        $jid RUNNING (first checkpoint after ~60 s: make status-realtime)"
+  echo "Flink job:        $jid RUNNING (first checkpoint after one interval: make status-$job)"
 }
 
 stop() {
@@ -115,12 +157,12 @@ stop() {
   id=$(app_id)
   [[ -n "$id" ]] || fail "$APP_NAME is not running on YARN"
   jid=$(flink_job_id "$id")
-  [[ -n "$jid" ]] || fail "no RUNNING Flink job in $id (state: see make status-realtime)"
+  [[ -n "$jid" ]] || fail "no RUNNING Flink job in $id (state: see make status-$job)"
   echo "stopping job $jid in $id with a savepoint…"
   out=$(flink stop -t yarn-application -Dyarn.application.id="$id" --savepointPath "$SAVEPOINT_DIR" "$jid" 2>&1) ||
     fail "stop failed: $out"
   grep -o 'Savepoint completed. Path: .*' <<<"$out" || echo "$out" | tail -3
-  echo "resume with: make submit-realtime FROM=<the path above>"
+  echo "resume with: make submit-$job FROM=<the path above>"
 }
 
 status() {
@@ -156,14 +198,31 @@ status() {
       "$(json_num id <<<"$latest")" "$(json_num end_to_end_duration <<<"$latest")" \
       "$(json_num checkpointed_size <<<"$latest")" "$(json_str external_path <<<"$ckpt")"
   else
-    echo "latest       none yet (the first checkpoint completes ~60 s after the start)"
+    echo "latest       none yet (the first checkpoint completes one interval after the start)"
   fi
   counters "$id" "$jid" "$overview"
+  [[ "$job" != archive ]] || archive_files
+}
+
+# Newest partitions of the archive and any in-progress file older than 10 min (Phase 5
+# acceptance: files are finished on every checkpoint, every 5 min by default).
+archive_files() {
+  local base=${ARCHIVE_OUTPUT_PATH#hdfs://namenode:8020} listing now stale
+  listing=$(hdfs dfs -ls -R "$base" 2>/dev/null | grep '^-' || true)
+  echo "hdfs  $base: $(grep -c '\.parquet$' <<<"$listing" || true) finished files, newest partitions:"
+  awk '$NF ~ /\.parquet$/ { p = $NF; sub(/\/[^\/]*$/, "", p); n[p]++; b[p] += $5 }
+       END { for (p in n) printf "  %s  %d files  %.1f MiB\n", p, n[p], b[p] / 1048576 }' <<<"$listing" |
+    sort | tail -3
+  now=$(date -u +%s)
+  stale=$(awk -v now="$now" '$NF ~ /inprogress/ {
+            cmd = "date -u -d \"" $6 " " $7 "\" +%s"; cmd | getline t; close(cmd)
+            if (now - t > 600) c++ } END { print c + 0 }' <<<"$listing")
+  echo "hdfs  in-progress files older than 10 min: $stale"
 }
 
 # Job counters since the job (re)started, summed over all subtasks: valid events, DLQ by
-# reason, duplicates dropped, alerts. Ids look like "dedupe.dedupeDroppedId".
-COUNTERS='eventsValid|dlq_[a-z_]+|dedupeDroppedId|dedupeDroppedNear|alertsRaised'
+# reason, duplicates dropped, alerts (job 1); archived valid / invalid by reason (job 2). Ids look like "dedupe.dedupeDroppedId".
+COUNTERS='eventsValid|dlq_[a-z_]+|dedupeDroppedId|dedupeDroppedNear|alertsRaised|archivedValid|archivedInvalid_[a-z_]+'
 counters() {
   local id=$1 jid=$2 vid ids
   echo "counters (since the job started):"

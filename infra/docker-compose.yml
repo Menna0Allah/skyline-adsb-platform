@@ -531,11 +531,18 @@ services:
       HBASE_BOOTSTRAP_SERVERS: ${HBASE_BOOTSTRAP_SERVERS:-hbase-master:16000}
       HBASE_TABLE_AIRCRAFT: ${HBASE_TABLE_AIRCRAFT:-adsb:aircraft}
       HBASE_TABLE_FLIGHTS: ${HBASE_TABLE_FLIGHTS:-adsb:flights}
+      ARCHIVE_OUTPUT_PATH: ${ARCHIVE_OUTPUT_PATH:-hdfs://namenode:8020/data/raw/live}
+      ARCHIVE_INVALID_PATH: ${ARCHIVE_INVALID_PATH:-hdfs://namenode:8020/data/raw/live_invalid}
+      ARCHIVE_CHECKPOINT_INTERVAL_S: ${ARCHIVE_CHECKPOINT_INTERVAL_S:-300}
+      ARCHIVE_STARTING_OFFSETS: ${ARCHIVE_STARTING_OFFSETS:-earliest}
+      ARCHIVE_JM_MEMORY: ${ARCHIVE_JM_MEMORY:-768m}
+      ARCHIVE_TM_MEMORY: ${ARCHIVE_TM_MEMORY:-1024m}
     volumes:
       - ./config/hadoop:/opt/adsb/conf/hadoop:ro                # HADOOP_CONF_DIR (core-site, yarn-site)
       - ./config/flink/config.yaml:/opt/flink/conf/config.yaml:ro
       - *adsb-scripts
       - ../streaming/realtime-job/target:/opt/adsb/jobs/realtime-job:ro   # built by make submit-realtime
+      - ../streaming/archive-job/target:/opt/adsb/jobs/archive-job:ro     # built by make submit-archive
       - ../reference-data:/opt/adsb/reference-data:ro           # shipped to the job (make reference-data)
     mem_limit: ${FLINK_CLIENT_MEM_LIMIT:?set in .env}
 

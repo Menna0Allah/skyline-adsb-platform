@@ -112,7 +112,7 @@ Acceptance
 **Goal:** every raw event stored as partitioned Parquet and queryable with SQL.
 
 Tasks
-- [ ] 5.1 Archive job: KafkaSource (group `hdfs-archiver`), validation, Parquet `FileSink`, bucket assigner on event_ts `dt=/hour=`, roll on checkpoint. `make submit-archive`.
+- [x] 5.1 Archive job: KafkaSource (group `hdfs-archiver`), validation, Parquet `FileSink`, bucket assigner on event_ts `dt=/hour=`, roll on checkpoint. `make submit-archive`.
 - [ ] 5.2 Hive metastore + HiveServer2 containers (Postgres backend).
 - [ ] 5.3 `batch/sql/` DDL: `raw_live_positions`, `raw_official_positions`, `clean_positions`, `flights`, `daily_kpis`, `dq_results` (external, partitioned, Parquet).
 - [ ] 5.4 Hourly Airflow DAG or script to register partitions (Airflow container arrives in Phase 6; use a script now, move into DAG then).
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 5.1 Archive job (Flink job 2 `hdfs-archiver`) → Parquet on HDFS ✅
+- Done: `streaming/archive-job`: `ArchiveJob` (KafkaSource group `hdfs-archiver`, committed offsets else **earliest**, exactly-once checkpoints every 300 s), `RawRecordDeserializer` (keeps partition/offset/timestamp), `ArchiveParseFunction` (same parser + schema as job 1; time-window rule against the **Kafka timestamp** so re-reads give the same verdict; metrics `archivedValid`, `archivedInvalid_<reason>`), `HourBucketAssigner` (`dt=YYYY-MM-DD/hour=HH`, UTC of `event_ts`; invalid rows by Kafka time), `ArchivePipeline` (two `FileSink`s, Parquet bulk format, `OnCheckpointRollingPolicy`, `part-*.parquet`), `parquet/` (own `WriteSupport`, no Avro, Snappy; schemas `raw_live_position_v1` = event v1 + `kafka_partition/offset/ts`, `raw_live_invalid_v1`). Shared `common/config/JobArgs` (job 1's `JobConfig` now delegates to it). Deps: `flink-parquet` 2.2.2 (parquet-hadoop 1.15.2, protobuf excluded), `hadoop-common` 3.4.3 provided, `hadoop-mapreduce-client-core` test-only. `flink-job.sh` + `make submit-/stop-/status-archive` (JM 768 MiB, TM 1 GiB, 1 slot, heap backend; status shows newest partitions and stale in-progress files). `init-hdfs.sh`: `/data/raw/live_invalid`. Compose/`.env.example`: `ARCHIVE_*`. Docs: DATA_CONTRACTS §10, RUNBOOK §3/§4.3, VERSIONS, CLAUDE.md §8.
+- Evidence: `mvn verify` BUILD SUCCESS, 176 tests (archive-job 15: config, buckets at hour/midnight edges, Kafka-time window, invalid rows, Parquet round trip of every column + NULLs + Snappy, MiniCluster: folders, no hidden files left, every `(partition, offset)` once, second run writes identical rows); job jar 34 MB. Live on YARN `application_…_0005`: first start read the whole retained topic (back to `dt=2026-12-15/hour=15`) + ×10 replay; checkpoint #1 1.2 s / 8 KB; **Kafka 381,442 messages = 381,401 valid + 41 invalid (schema_violation)**; 6 Parquet files in `/data/raw/live` (31 MB) + 5 in `/data/raw/live_invalid`; in-progress files older than 10 min: 0. Nodemanager 1.51 GiB with job 2 alone.
+- Issues / decisions: (1) Parquet's reader (tests) needs `hadoop-mapreduce-client-core`, the writer does not; YARN's default classpath has no MapReduce jars, so it stays test-scope. (2) Raw zone keeps duplicates on purpose (Spark `clean` dedupes, ADR-0010). (3) No Flink HA: a JobManager restart by YARN starts without the checkpoint; relevant for the NodeManager-kill acceptance drill (decide at Phase 5 acceptance: restart from the retained checkpoint as in RUNBOOK §5.2, or Flink ZooKeeper HA, which would need the owner's OK).
+- Next: 5.2 Hive metastore + HiveServer2 (Postgres JDBC driver, `schematool -initSchema`).
 
 ### 2026-12-16 — 4.4 Lookup CLI + Phase 4 acceptance ✅ (Phase 4 done)
 - Done: `tools/aircraft_lookup.py` (stdlib only; HBase REST: `GET /adsb:aircraft/<hex>` + scan `[hex#, hex$)` limit 5 → state, today's counters, last 5 flights newest first; Africa/Cairo times, falls back to UTC without tz data; plain-ASCII output for Windows consoles; `--json`, `--repeat N`, `--flights N`; exit 0/1/2), `make lookup HEX=… [REPEAT=…]` (reads `HBASE_REST_HOST_PORT`, uses `127.0.0.1`). 19 unit tests (`tests/unit/tools/`, fake GET, recorded REST fixtures `tests/fixtures/hbase_rest/`). `tools` added to ruff/black/coverage. RUNBOOK commands, DATA_CONTRACTS §9.1 REST lookups.

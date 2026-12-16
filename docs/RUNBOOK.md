@@ -76,6 +76,9 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make status-realtime` | YARN state, Flink job state, checkpoint counts and the latest checkpoint (duration, size, HDFS path), and the job counters since it started (`eventsValid`, `dlq_<reason>`, `dedupeDroppedId/Near`, `alertsRaised`). Exit 1 if not running |
 | `make inject-fixtures` | Phase 3 acceptance: writes the 8 invalid fixtures (`tests/fixtures/events/invalid`) and one valid event 3× (hex `017ff9`, callsign `DEMODUP1`, same `event_id`) into the spool (`acceptance-*.ndjson`). Expect `dlq_schema_violation` +8 and `dedupeDroppedId` +2 in `make status-realtime`, and 1 map position for `017ff9` (`make dedupe-check`: Flux count over the last 5 min) |
 | `make stop-realtime` | Stops job 1 with a **savepoint** in `/flink/savepoints/` and prints the `make submit-realtime FROM=…` line to resume. Use this (not `yarn application -kill`) for upgrades |
+| `make submit-archive` | Builds and submits **Flink job 2** `hdfs-archiver` (Kafka → Parquet on HDFS, Phase 5) like job 1, with its own small containers: JobManager 768 MiB + 1 TaskManager 1 GiB, 1 slot, heap state backend (`ARCHIVE_*` in `.env`). Refuses if `/data/raw/live` or `/data/raw/live_invalid` is missing (`make hdfs-init`). First start reads the topic from the **earliest** retained record (`ARCHIVE_STARTING_OFFSETS`); afterwards from its checkpointed offsets. `FROM=<savepoint or chk-N path>` restores |
+| `make status-archive` | Like `status-realtime`, plus the counters `archivedValid` / `archivedInvalid_<reason>`, the newest `dt=/hour=` partitions (files, MiB) and the number of **in-progress files older than 10 min** (should be 0: files are finished on every checkpoint, every 5 min) |
+| `make stop-archive` | Stops job 2 with a savepoint (prints the `make submit-archive FROM=…` line). Open Parquet files are finished by the savepoint |
 | `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
 | `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
 | `make lookup HEX=<hex> [REPEAT=5]` | Demo CLI (`tools/aircraft_lookup.py`, Python stdlib only, runs on the WSL host): latest state + last 5 flights of one aircraft through HBase REST on `127.0.0.1:${HBASE_REST_HOST_PORT}`, times in Africa/Cairo, lookup time in ms; `REPEAT` prints first/warm timings. Exit 0 found, 1 unknown, 2 bad input or REST down. Also `python3 tools/aircraft_lookup.py <hex> --json` |
@@ -120,6 +123,11 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
   (the Dockerfile checks its SHA-512; `make build` or the first `make up PROFILE=realtime` builds `adsb/hbase:2.6.7`).
 - `make hdfs-init` must have created `/hbase` (owner `hadoop`) before HBase first starts; then `make hbase-tables`.
 - New `.env` variables: `HBASE_*_MEM_LIMIT`, `HBASE_*_HEAP`, `HBASE_REST_HOST_PORT` (see `.env.example`).
+
+**Phase 5 prerequisites (once).**
+- `make hdfs-init` again: it adds `/data/raw/live_invalid` (idempotent, leaves the rest alone).
+- Maven: the archive job adds ~77 MB to `~/.m2` (flink-parquet, parquet-hadoop 1.15.2, hadoop-common 3.4.3 for compiling and tests).
+- Optional `.env` variables `ARCHIVE_*` (see `.env.example`); compose has the same defaults.
 
 ## 4. Health checks
 
@@ -184,6 +192,7 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | grafana (realtime + batch) | 512 MiB | – | 335 MiB with Live airspace open, refresh 10 s (2026-12-16); 384 MiB was too tight at start-up |
 | flink-client (one-off submit) | 1 GiB | – | only while `make submit-/stop-/status-realtime` runs |
 | **Flink job 1 on YARN** (inside nodemanager) | 2.5 GiB of the pool: JobManager 1 GiB + 1 TaskManager 1.5 GiB (2 slots) | JM heap 448 MiB | nodemanager 1.64 GiB in use with the job running (2026-12-16) |
+| **Flink job 2 on YARN** (inside nodemanager) | 1.75 GiB of the pool: JobManager 768 MiB + 1 TaskManager 1 GiB (1 slot, no managed memory) | – | nodemanager 1.51 GiB in use with job 2 alone (job 1 stopped, 2026-12-16) |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
 | hbase-master (realtime) | 512 MiB | 320 MB | 230 MiB, no tables yet (2026-12-16) |
 | hbase-regionserver (realtime) | 1 GiB | 640 MB | 280 MiB, no tables yet (2026-12-16) |
@@ -191,7 +200,7 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 
 How to read it:
 - **Daemons:** ≈ 5.1 GiB of limits. **YARN job pool:** 6 GiB (`YARN_NM_MEMORY_MB=6144`), used only while
-  Flink/Spark jobs run (Flink job 1 = 2.5 GB measured config; planned: Flink job 2 ≈ 1.8 GB, one Spark job ≈ 1.9 GB).
+  Flink/Spark jobs run (Flink job 1 = 2.5 GB, Flink job 2 = 1.75 GB; planned: one Spark job ≈ 1.9 GB).
 - Worst case for core with all jobs running ≈ 11 GiB, leaving ≈ 4.5 GiB of the 15.6 GiB Docker VM for the
   realtime/batch/monitoring services (InfluxDB, Grafana, Flume, HBase, Hive, Airflow, Prometheus).
   Realtime profile on top of core (Phase 4): Flume + InfluxDB + Grafana + HBase ≈ 3.5 GiB of limits,

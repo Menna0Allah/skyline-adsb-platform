@@ -26,7 +26,7 @@ define todo
 endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
-        submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
+        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -97,8 +97,15 @@ stop-realtime: env-check ## Stop Flink job 1 with a savepoint (prints the path t
 status-realtime: env-check ## Flink job 1: YARN state, job state, checkpoint statistics
 	$(COMPOSE) run --rm flink-client bash /opt/adsb/scripts/flink-job.sh status realtime
 
-submit-archive: ## Build + submit Flink job 2 (hdfs-archiver) to YARN
-	$(call todo,Phase 5)
+submit-archive: env-check ## Build + submit Flink job 2 (hdfs-archiver) to YARN [FROM=<savepoint path>]
+	$(MVN) -q -pl archive-job -am package -DskipTests
+	$(COMPOSE) run --rm -e FROM="$(FROM)" flink-client bash /opt/adsb/scripts/flink-job.sh submit archive
+
+stop-archive: env-check ## Stop Flink job 2 with a savepoint (prints the path to resume from)
+	$(COMPOSE) run --rm flink-client bash /opt/adsb/scripts/flink-job.sh stop archive
+
+status-archive: env-check ## Flink job 2: YARN/job state, checkpoints, counters, newest Parquet files on HDFS
+	$(COMPOSE) run --rm flink-client bash /opt/adsb/scripts/flink-job.sh status archive
 
 replay-prepare: env-check ## One-off: build the regional replay set for DATE (reads data/archive)
 	@test -n "$(DATE)" || { echo "usage: make replay-prepare DATE=YYYY-MM-DD" >&2; exit 1; }

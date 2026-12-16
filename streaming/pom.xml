@@ -6,7 +6,7 @@
     common        event model, JSON parsing, validation, enrichment (pure Java, unit-testable)
     sinks         custom InfluxDB sink (Phase 3) and HBase sink (Phase 4), Sink V2 API
     realtime-job  Flink job 1 "realtime-metrics"  -> shaded jar, submitted to YARN
-    archive-job   Flink job 2 "hdfs-archiver"     -> shaded jar (filled in Phase 5)
+    archive-job   Flink job 2 "hdfs-archiver"     -> shaded jar (Kafka -> Parquet on HDFS, Phase 5)
 
   Build (from WSL, repo root):  mvn -f streaming/pom.xml -B verify
   Format Java:                  mvn -f streaming/pom.xml spotless:apply
@@ -41,6 +41,8 @@
     <!-- Runtime platform (docs/VERSIONS.md §1–2) -->
     <flink.version>2.2.2</flink.version>
     <flink.kafka.connector.version>5.1.0-2.2</flink.kafka.connector.version>
+    <!-- Hadoop of the cluster (docs/VERSIONS.md): "provided", YARN puts it on the job classpath -->
+    <hadoop.version>3.4.3</hadoop.version>
 
     <!-- Libraries bundled into the job jars -->
     <influxdb.client.version>8.0.0</influxdb.client.version>
@@ -115,7 +117,34 @@
         <scope>provided</scope>
       </dependency>
 
-      <!-- Flink connectors: NOT in flink-dist, so they are bundled into the job jar -->
+      <dependency>
+        <!-- FileSink; part of flink-dist -->
+        <groupId>org.apache.flink</groupId>
+        <artifactId>flink-connector-files</artifactId>
+        <version>${flink.version}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-common</artifactId>
+        <version>${hadoop.version}</version>
+        <scope>provided</scope>
+      </dependency>
+      <dependency>
+        <!-- Tests only: Parquet's file READER needs it (the writer the jobs use does not) -->
+        <groupId>org.apache.hadoop</groupId>
+        <artifactId>hadoop-mapreduce-client-core</artifactId>
+        <version>${hadoop.version}</version>
+        <scope>test</scope>
+      </dependency>
+
+      <!-- Flink connectors and formats: NOT in flink-dist, so they are bundled into the job jar -->
+      <dependency>
+        <!-- Parquet bulk writer for the FileSink (brings parquet-hadoop 1.15.2) -->
+        <groupId>org.apache.flink</groupId>
+        <artifactId>flink-parquet</artifactId>
+        <version>${flink.version}</version>
+      </dependency>
       <dependency>
         <groupId>org.apache.flink</groupId>
         <artifactId>flink-connector-kafka</artifactId>

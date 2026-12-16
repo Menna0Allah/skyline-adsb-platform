@@ -14,7 +14,8 @@ the event schema, Kafka topics, HDFS/Hive tables, HBase tables and InfluxDB buck
 | 7. InfluxDB sink | Phase 3, task 3.4 ✅ |
 | 8. Realtime job outputs (InfluxDB points, Kafka sinks) | Phase 3, tasks 3.3 + 3.5 ✅ |
 | 9. HBase tables | Phase 4: tables 4.2 ✅, columns + row writes 4.3 |
-| HDFS / Hive tables | Phases 5–6 |
+| 10. HDFS archive (Flink job 2 files) | Phase 5, task 5.1 ✅ |
+| Hive tables | Phases 5–6 |
 
 ---
 
@@ -614,3 +615,69 @@ Lookups: `get 'adsb:aircraft','<hex>'`; last 5 flights: `scan 'adsb:flights', {R
 `GET /adsb:flights/*?startrow=<hex>%23&endrow=<hex>%24&limit=5` (`#`/`$` percent-encoded); keys, columns and values
 are base64 in the JSON. `make lookup HEX=<hex>` does both and prints them (RUNBOOK).
 
+---
+
+## 10. HDFS archive: raw live positions (Flink job 2 `hdfs-archiver`, task 5.1, ARCHITECTURE §3.4)
+
+Job 2 reads `adsb.positions.raw` as consumer group **`hdfs-archiver`** (independent of job 1: no shared state),
+validates every record again with the same parser and schema as job 1, and writes **Parquet** (Snappy).
+
+| Path | Rows | Partitioned by (UTC) | Hive table (task 5.3) |
+|---|---|---|---|
+| `/data/raw/live/dt=YYYY-MM-DD/hour=HH/` | valid events | hour of **`event_ts`** | `raw_live_positions` |
+| `/data/raw/live_invalid/dt=YYYY-MM-DD/hour=HH/` | rejected records | hour of the **Kafka timestamp** (an invalid record may have no usable `event_ts`) | `raw_live_invalid` |
+
+**Files.** Finished files: `part-<uuid>-<subtask>-<n>.parquet`. Files being written are hidden (`.part-….inprogress.<uuid>`);
+Hive, Spark and `hdfs dfs -count` of `*.parquet` ignore them. A file is finished on **every checkpoint**
+(`ARCHIVE_CHECKPOINT_INTERVAL_S`, default 300 s = the roll interval), so a running job never leaves an in-progress
+file older than ~2 intervals. Parallelism 1 → at most one new file per active hour per checkpoint (≈ 12 per hour);
+Spark `compact_small_files` (Phase 6) rewrites closed hours to ≤ 4 files.
+
+**Exactly once.** Kafka offsets and the list of open files are stored in the same checkpoint. Files become
+visible only when that checkpoint completes; after a failure the job returns to the last checkpoint, re-reads the
+records after it, and discards the hidden files that held them. Each Kafka record is written once:
+`(kafka_partition, kafka_offset)` is unique over both folders, and that is the duplicate check.
+
+**Raw means raw.** No deduplication here: an event that reached Kafka twice is archived twice (two offsets).
+Spark `clean_positions` dedupes (by `event_id` + the near-duplicate rule, ADR-0010).
+
+**Validation differs from job 1 in one way.** The time-window rule (`out_of_time_window`, `event_ts` within
+[t − 2 h, t + 5 min]) uses **t = the Kafka record timestamp** (when the event entered Kafka), not the archiver's clock.
+So a record gets the same verdict whenever it is read: catching up after an HDFS outage or re-reading after a restore
+writes exactly the same rows. (Job 1 uses processing time, because a live dashboard must ignore stale data.)
+Records without a Kafka timestamp fall back to the current time.
+
+### 10.1 `raw_live_positions` columns (Parquet schema `raw_live_position_v1`)
+
+The event v1 fields (§3.1) with their JSON names and types, then the Kafka coordinates. Optional = may be NULL.
+Times are epoch milliseconds (`int64`), as in the event contract; `dt`/`hour` are folder names, not file columns.
+
+| Column | Parquet type | Optional |
+|---|---|---|
+| `schema_version` | int32 | |
+| `event_id`, `hex` | string | |
+| `flight`, `registration`, `aircraft_type`, `category` | string | ✓ |
+| `db_flags` | int32 | ✓ |
+| `lat`, `lon` | double | |
+| `alt_baro_ft` | int32 | ✓ |
+| `on_ground` | boolean | |
+| `gs_kt`, `track_deg` | double | ✓ |
+| `baro_rate_fpm` | int32 | ✓ |
+| `squawk`, `emergency`, `source_type` | string | ✓ |
+| `event_ts`, `ingest_ts` | int64 | |
+| `source` | string (`live`, `replay`, `receiver`) | |
+| `source_event_ts` | int64 | ✓ |
+| `kafka_partition` | int32 | |
+| `kafka_offset`, `kafka_ts` | int64 | |
+
+### 10.2 `raw_live_invalid` columns (Parquet schema `raw_live_invalid_v1`)
+
+| Column | Parquet type | Optional | Meaning |
+|---|---|---|---|
+| `kafka_partition`, `kafka_offset`, `kafka_ts` | int32, int64, int64 | | where the record came from |
+| `error_reason` | string | | `parse_error`, `schema_violation`, `out_of_time_window`, `no_position` (§3.7) |
+| `error_detail` | string | ✓ | parser message (≤ 500 characters) |
+| `hex` | string | ✓ | aircraft address, when readable |
+| `raw` | string | ✓ | the record value exactly as in Kafka (NULL for a record without a value) |
+
+Job 2 metrics (Flink, summed in `make status-archive`): `archivedValid`, `archivedInvalid_<reason>`.
