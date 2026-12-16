@@ -527,6 +527,8 @@ environment variable, else the default (YARN containers do not inherit the clien
 | `influx-url`, `influx-org`, `influx-bucket`, `influx-token` | `INFLUXDB_URL`, `INFLUXDB_ORG`, `INFLUXDB_BUCKET_LIVE`, `INFLUXDB_TOKEN` | `http://influxdb:8086`, `adsb`, `adsb_live`, (required) |
 | `reference-data-dir` | `REFERENCE_DATA_DIR` | `reference-data` |
 | `window-size-s`, `window-slide-s`, `watermark-ooo-s` | `WINDOW_SIZE_S`, `WINDOW_SLIDE_S`, `WATERMARK_OUT_OF_ORDERNESS_S` | 60, 15, 60 |
+| `hbase-bootstrap`, `hbase-table-aircraft`, `hbase-table-flights` | `HBASE_BOOTSTRAP_SERVERS`, `HBASE_TABLE_AIRCRAFT`, `HBASE_TABLE_FLIGHTS` | `hbase-master:16000`, `adsb:aircraft`, `adsb:flights` |
+| `hbase-state-interval-s`, `flight-update-interval-s`, `flight-gap-min`, `hbase-state-ttl-h`, `hbase-flush-interval-ms` | — | 10, 60, 20, 26, 1000 |
 | `idleness-s`, `checkpoint-interval-s`, `dedupe-ttl-min`, `near-duplicate-ms`, `position-interval-s`, `airport-radius-km`, `ingest-window-s`, `alerts-transaction-timeout-min` | — | 30, 60, 30, 2000, 5, 15, 15, 15 |
 
 **Kafka source:** first start at the **end** of the topic (older events would be `out_of_time_window` anyway),
@@ -556,7 +558,8 @@ map positions are throttled per aircraft (5 s) instead of a 15 s window emitter.
 `on_ground` flag: sources without it (some MLAT) produce none.
 
 **Metrics** (Flink operator metrics): `eventsValid`, `dlq_<reason>`, `dedupeDroppedId`, `dedupeDroppedNear`,
-`alertsRaised`, plus the InfluxDB sink metrics (§7).
+`alertsRaised`, plus the InfluxDB sink metrics (§7); HBase (§9): `flightsStarted`, `flightsClosed`,
+`hbaseStateLateDropped` (operator `aircraft-state`), `hbaseRowsWritten`, `hbaseFlushes`, `hbaseLastFlushMs` (sink).
 
 **Latency** (ADR-0008): `airspace` values appear when the watermark passes the window end, i.e. up to
 slide 15 s + out-of-orderness 60 s after the position. Map points, alerts (except `signal_lost`, which waits for
@@ -583,6 +586,29 @@ writes from the start, instead of one region taking everything until HBase split
 `adsb:flights` is split too (4 regions, same rule): a small addition to ARCHITECTURE §3.5, which only asks
 for `aircraft`.
 
-Columns (qualifiers) and write rules (idempotent puts, flush on checkpoint) are defined with the HBase sink
-in task 4.3.
+### 9.1 Columns (written by Flink job 1, operator `aircraft-state`, task 4.3, ADR-0011)
+
+Every value is UTF-8 **text** (numbers in decimal, booleans `true`/`false`, times in epoch ms). A null value
+is not written, so the cell keeps its previous value. The **cell timestamp is event time** (below), so `get`
+shows when the value was true, not when it was written.
+
+| Table · family | Qualifier | Meaning | Cell timestamp · when written |
+|---|---|---|---|
+| `aircraft` · `s` | `lat`, `lon`, `alt_ft`, `alt_band`, `gs_kt`, `track_deg`, `baro_rate_fpm`, `on_ground`, `callsign`, `squawk`, `registration`, `aircraft_type`, `airline` (ICAO), `country` (ISO-3), `phase`, `source` | latest report (enriched) | report `event_ts` · at most one row per aircraft per **10 s** of event time, and when a flight starts |
+| | `last_ts` | `event_ts` of that report | |
+| | `flight_start_ts` | start of the current/last flight = its `adsb:flights` key | |
+| `aircraft` · `c` | `day`, `positions_today` | reports used today (UTC day of `event_ts`; duplicates and late reports excluded) | with the state row |
+| | `alert_day`, `alerts_today`, `last_alert_type`, `last_alert_ts` | alerts of the day (§3.8 types) | alert `event_ts` · on every alert |
+| `flights` · `f` | `hex`, `callsign`, `start_ts`, `end_ts`, `duration_s`, `positions`, `max_alt_ft`, `first_lat`, `first_lon`, `last_lat`, `last_lon` | the flight so far | latest report of the flight · on start, then at most every **60 s** |
+| | `status` | `active`, then `closed` | closed version at latest report **+1 ms** · once, 20 min (event time) after the last report, or when the next report shows the gap |
+| | `origin` | airport (ICAO) of the first report if it is low (on the ground or ≤ 3,000 ft) within 15 km of one | |
+| | `destination` | airport of the last low report (cleared when the aircraft climbs above 3,000 ft); written only when closed | |
+
+Flight = reports of one `hex` with no gap > 20 min (`flight-gap-min`), the same rule as Spark `build_flights`.
+Keys and values depend only on the reports (in event-time order), so a job restored from a checkpoint or
+savepoint rewrites the same rows: no duplicate flights (ADR-0011). A job started **without** state splits flights
+that are in the air at that moment.
+
+Lookups: `get 'adsb:aircraft','<hex>'`; last 5 flights: `scan 'adsb:flights', {ROWPREFIXFILTER => '<hex>#', LIMIT => 5}`
+(newest first). REST (read-only, `http://127.0.0.1:8080`): `GET /adsb:aircraft/<hex>`; values are base64 in JSON.
 

@@ -44,7 +44,7 @@ How versions were verified
 | `org.apache.flink:*` | 2.2.2 (`provided`) | streaming/* | Maven Central |
 | `flink-connector-kafka` | 5.1.0-2.2 | realtime-job, archive-job | see §1 |
 | `flink-parquet` | 2.2.2 | archive-job | [Maven](https://repo1.maven.org/maven2/org/apache/flink/flink-parquet/maven-metadata.xml) |
-| `hbase-client` | 2.6.7-hadoop3 | sinks (custom HBase sink) | [Maven](https://repo1.maven.org/maven2/org/apache/hbase/hbase-client/maven-metadata.xml) |
+| `hbase-shaded-client` | 2.6.7-hadoop3 | sinks (custom HBase sink, task 4.3) | [Maven](https://repo1.maven.org/maven2/org/apache/hbase/hbase-shaded-client/maven-metadata.xml). Shaded (protobuf/netty/guava relocated) so it cannot clash with Flink; 70 MB; job jar ≈ 100 MB. Verified 2026-12-16: writes to HBase 2.6.7 from YARN (JDK 17) through the RPC registry (ADR-0011) |
 | `influxdb-client-java` | **8.0.0** | sinks (custom InfluxDB sink) | [Maven](https://repo1.maven.org/maven2/com/influxdb/influxdb-client-java/maven-metadata.xml). Phase 3 check: the only breaking change in 8.0.0 is the separate Spring module (Spring Boot 4); the core client API is unchanged ([CHANGELOG](https://github.com/influxdata/influxdb-client-java/blob/master/CHANGELOG.md)) |
 | `jackson-databind` | 2.23.1 | common (event JSON parsing) | [Maven](https://repo1.maven.org/maven2/com/fasterxml/jackson/core/jackson-databind/maven-metadata.xml) |
 | `json-schema-validator` (networknt) | 1.5.9 | common (validates events against the canonical schema, draft 2020-12) | [Maven](https://repo1.maven.org/maven2/com/networknt/json-schema-validator/maven-metadata.xml). 2.x/3.x exist with a new API; 1.5 is the mature line |
@@ -110,7 +110,7 @@ What the Flink distribution already ships (checked inside `flink:2.2.2-java17`, 
 | HBase 2.6.7-hadoop3 ↔ Hadoop 3.4.3 | ✅ | Built against hadoop-common 3.4.3; docs: Hadoop 3.4.0+ supported from HBase 2.6.2 |
 | HBase 2.6.7 ↔ ZooKeeper 3.8.6 | ✅ | Bundled ZK client 3.8.6 |
 | HBase 2.6.7 ↔ Java 17 | ✅ | Docs: HBase 2.6 supports JDK 8, 11, 17 |
-| Flink sink (hbase-client 2.6.7, Java 17) ↔ HBase 2.6.7 | ✅ | Same version |
+| Flink sink (hbase-shaded-client 2.6.7, Java 17) ↔ HBase 2.6.7 | ✅ verified 2026-12-16 | Same version; job 1 on YARN wrote 354 aircraft / 330 flights during a ×10 replay |
 
 ### 3.4 Airflow ↔ providers ↔ Python
 | Pair | Status | Evidence |

@@ -12,13 +12,15 @@ import org.apache.kafka.clients.consumer.OffsetResetStrategy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import skyline.adsb.realtime.output.KafkaSinks;
+import skyline.adsb.sinks.hbase.HBaseSink;
+import skyline.adsb.sinks.hbase.HBaseSinkConfig;
 import skyline.adsb.sinks.influx.InfluxSink;
 import skyline.adsb.sinks.influx.InfluxSinkConfig;
 
 /**
  * Flink job 1 "realtime-metrics" (ARCHITECTURE §3.3): Kafka {@code adsb.positions.raw} → {@link
- * Pipeline} → InfluxDB {@code adsb_live}, Kafka {@code adsb.alerts} (exactly-once) and {@code
- * adsb.positions.dlq}.
+ * Pipeline} → InfluxDB {@code adsb_live}, Kafka {@code adsb.alerts} (exactly-once), {@code
+ * adsb.positions.dlq} and HBase {@code adsb:aircraft} / {@code adsb:flights} (ADR-0011).
  *
  * <p>Settings: see {@link JobConfig}. State backend, checkpoint storage and retention come from the
  * Flink configuration used at submit time (task 3.6); the checkpoint interval and mode are set here
@@ -90,6 +92,13 @@ public final class RealtimeJob {
                 .sinkTo(new InfluxSink<String>(influx, line -> line))
                 .name("influxdb-" + influx.bucket())
                 .uid("influxdb-live");
+
+        HBaseSinkConfig hbase =
+                HBaseSinkConfig.builder()
+                        .bootstrapServers(cfg.get("hbase-bootstrap"))
+                        .flushInterval(Duration.ofMillis(cfg.getLong("hbase-flush-interval-ms")))
+                        .build();
+        out.hbaseRows().sinkTo(new HBaseSink(hbase)).name("hbase").uid("hbase");
 
         env.execute(JOB_NAME);
     }

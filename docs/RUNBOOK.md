@@ -232,6 +232,20 @@ Notes:
 - Logs of a finished application: `docker compose … exec resourcemanager yarn logs -applicationId <app>`
   (aggregated to `/app-logs`); of a running one: the Flink UI (`http://localhost:8088/proxy/<app>/`).
 
+### 5.3 Flink job 1 → HBase: restart without duplicate flights (Phase 4, 2026-12-16)
+
+| Step | Commands | Result |
+|---|---|---|
+| Resume a Phase 3 savepoint with the new operators | `make submit-realtime FROM=hdfs://namenode:8020/flink/savepoints/savepoint-a5d31f-…` | RUNNING; `aircraft-state` and `hbase` start with empty state (new uids), the rest is restored |
+| Replay while HBase fills | `make replay DATE=2026-12-13 SPEED=10 SCENARIO=demo START=08:00 DETACH=1` | after ~2 min: 180 `aircraft` rows, 138 `flights` rows |
+| Planned stop + resume during the replay | `make stop-realtime` → wait 60 s → `make submit-realtime FROM=<savepoint>` | 330 flight rows of 330 aircraft, **0 duplicates** (no two flights of one aircraft closer than 20 min) |
+
+Duplicate check (one line): `echo "scan 'adsb:flights', {COLUMNS => ['f:start_ts','f:end_ts']}" | make hbase-shell`,
+then compare `start_ts` of consecutive flights of each hex with the previous `end_ts` (must differ by > 20 min).
+Freshness: 129 aircraft rows updated in the last 60 s, newest 7.9 s old (10 s throttle + 1 s flush).
+Seen once: after resuming a Phase 3 savepoint, pending "signal lost" timers of the earlier run fire, so a few
+aircraft rows hold only alert counters (`c:*`) from before the replay. Correct, and expected after a restore.
+
 ### Dashboards (Grafana)
 - Provisioned from files on every start: datasource `InfluxDB adsb` (uid `influxdb-adsb`, Flux, read-only token)
   from `dashboards/provisioning/datasources/`, dashboards from `dashboards/json/` into folder **ADS-B**.

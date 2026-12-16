@@ -11,6 +11,7 @@ import org.apache.flink.streaming.api.windowing.assigners.TumblingProcessingTime
 import skyline.adsb.common.model.EnrichedEvent;
 import skyline.adsb.common.model.PositionEvent;
 import skyline.adsb.realtime.functions.AircraftEventsFunction;
+import skyline.adsb.realtime.functions.AircraftStateFunction;
 import skyline.adsb.realtime.functions.AirspaceAggregate;
 import skyline.adsb.realtime.functions.AirspaceWindowEnd;
 import skyline.adsb.realtime.functions.DedupeFunction;
@@ -24,6 +25,8 @@ import skyline.adsb.realtime.model.DlqMessage;
 import skyline.adsb.realtime.model.IngestStat;
 import skyline.adsb.realtime.model.Movement;
 import skyline.adsb.realtime.output.InfluxPoints;
+import skyline.adsb.realtime.rules.HBaseStateRules;
+import skyline.adsb.sinks.hbase.HBaseRow;
 
 /**
  * The operator graph of the realtime job (ARCHITECTURE §3.3), without sources and sinks, so the
@@ -33,7 +36,8 @@ import skyline.adsb.realtime.output.InfluxPoints;
  * raw ─ parse ─┬─ DLQ, ingest ticks
  *              └─ watermarks ─ keyBy(hex) dedupe ─ enrich ─┬─ keyBy(hex) sliding window: latest per aircraft
  *                                                          │     └─ keyBy(country|band) tumbling = slide → airspace
- *                                                          └─ keyBy(hex) rules → alerts, positions, movements
+ *                                                          ├─ keyBy(hex) rules → alerts, positions, movements
+ *                                                          └─ keyBy(hex) + alerts: aircraft-state → HBase rows
  * </pre>
  *
  * <p><b>Input order:</b> the reports of one aircraft must arrive in order. In the job this holds
@@ -52,7 +56,8 @@ public final class Pipeline {
             DataStream<EnrichedEvent> positions,
             DataStream<Movement> movements,
             DataStream<Alert> alerts,
-            DataStream<IngestStat> ingestion) {
+            DataStream<IngestStat> ingestion,
+            DataStream<HBaseRow> hbaseRows) {
 
         /** Every InfluxDB point, as line protocol, in one stream for one sink. */
         public DataStream<String> influxLines() {
@@ -141,6 +146,23 @@ public final class Pipeline {
                         .name("ingestion-counts")
                         .uid("ingestion-counts");
 
+        // 8. per-aircraft HBase state: latest state, counters, flight sessions (Phase 4, ADR-0011)
+        DataStream<HBaseRow> hbaseRows =
+                enriched.keyBy(en -> en.event.hex)
+                        .connect(alerts.keyBy(a -> a.hex))
+                        .process(
+                                new AircraftStateFunction(
+                                        new HBaseStateRules(
+                                                cfg.get("hbase-table-aircraft"),
+                                                cfg.get("hbase-table-flights"),
+                                                cfg.seconds("hbase-state-interval-s").toMillis(),
+                                                cfg.seconds("flight-update-interval-s").toMillis(),
+                                                Duration.ofMinutes(cfg.getLong("flight-gap-min"))
+                                                        .toMillis()),
+                                        Duration.ofHours(cfg.getLong("hbase-state-ttl-h"))))
+                        .name("aircraft-state")
+                        .uid("aircraft-state");
+
         return new Outputs(
                 parsed.getSideOutput(ParseFunction.DLQ),
                 enriched,
@@ -148,6 +170,7 @@ public final class Pipeline {
                 alerts.getSideOutput(AircraftEventsFunction.POSITIONS),
                 alerts.getSideOutput(AircraftEventsFunction.MOVEMENTS),
                 alerts,
-                ingestion);
+                ingestion,
+                hbaseRows);
     }
 }

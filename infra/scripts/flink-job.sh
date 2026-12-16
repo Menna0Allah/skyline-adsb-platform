@@ -84,6 +84,9 @@ submit() {
     --window-size-s "$WINDOW_SIZE_S" \
     --window-slide-s "$WINDOW_SLIDE_S" \
     --watermark-ooo-s "$WATERMARK_OUT_OF_ORDERNESS_S" \
+    --hbase-bootstrap "$HBASE_BOOTSTRAP_SERVERS" \
+    --hbase-table-aircraft "$HBASE_TABLE_AIRCRAFT" \
+    --hbase-table-flights "$HBASE_TABLE_FLIGHTS" \
     --reference-data-dir "$(basename "$REFERENCE_DATA")" \
     2>&1 | grep -E 'Submitted application|Found Web Interface|ERROR|Exception' || true
 

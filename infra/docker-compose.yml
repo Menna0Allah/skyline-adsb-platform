@@ -528,6 +528,9 @@ services:
       WINDOW_SIZE_S: ${WINDOW_SIZE_S:?set in .env}
       WINDOW_SLIDE_S: ${WINDOW_SLIDE_S:?set in .env}
       WATERMARK_OUT_OF_ORDERNESS_S: ${WATERMARK_OUT_OF_ORDERNESS_S:?set in .env}
+      HBASE_BOOTSTRAP_SERVERS: ${HBASE_BOOTSTRAP_SERVERS:-hbase-master:16000}
+      HBASE_TABLE_AIRCRAFT: ${HBASE_TABLE_AIRCRAFT:-adsb:aircraft}
+      HBASE_TABLE_FLIGHTS: ${HBASE_TABLE_FLIGHTS:-adsb:flights}
     volumes:
       - ./config/hadoop:/opt/adsb/conf/hadoop:ro                # HADOOP_CONF_DIR (core-site, yarn-site)
       - ./config/flink/config.yaml:/opt/flink/conf/config.yaml:ro

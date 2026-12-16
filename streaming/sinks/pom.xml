@@ -27,6 +27,10 @@
       <groupId>com.influxdb</groupId>
       <artifactId>influxdb-client-java</artifactId>
     </dependency>
+    <dependency>
+      <groupId>org.apache.hbase</groupId>
+      <artifactId>hbase-shaded-client</artifactId>
+    </dependency>
 
     <!-- Tests: run the sink in a Flink MiniCluster -->
     <dependency>

@@ -38,6 +38,8 @@ import skyline.adsb.realtime.model.Alert;
 import skyline.adsb.realtime.model.DlqMessage;
 import skyline.adsb.realtime.model.IngestStat;
 import skyline.adsb.realtime.model.Movement;
+import skyline.adsb.realtime.rules.RowKeys;
+import skyline.adsb.sinks.hbase.HBaseRow;
 
 /**
  * Task 3.9: the whole operator graph ({@link Pipeline}) on a Flink MiniCluster, parallelism 2, with
@@ -56,6 +58,11 @@ import skyline.adsb.realtime.model.Movement;
  * </ul>
  *
  * The bounded input ends with a final watermark, so every window and timer fires.
+ *
+ * <p>Task 4.3: the job runs a <b>second time</b> on the same input and must produce exactly the
+ * same HBase rows (same keys, cell timestamps and values): the row key determinism test. A
+ * restarted job replays reports in the same order, so it overwrites rows instead of adding
+ * duplicate flights.
  */
 class PipelineMiniClusterTest {
 
@@ -91,6 +98,8 @@ class PipelineMiniClusterTest {
     private static final List<Alert> alerts = new ArrayList<>();
     private static final List<IngestStat> ingestion = new ArrayList<>();
     private static final List<String> influxLines = new ArrayList<>();
+    private static final List<HBaseRow> hbaseRows = new ArrayList<>();
+    private static final List<HBaseRow> hbaseRowsSecondRun = new ArrayList<>();
 
     private static boolean ran;
 
@@ -102,6 +111,7 @@ class PipelineMiniClusterTest {
     void runJobOnce() throws Exception {
         if (!ran) {
             runJob();
+            runJobForHBaseRowsOnly();
             ran = true;
         }
     }
@@ -112,22 +122,8 @@ class PipelineMiniClusterTest {
                         MAPPER.readTree(
                                 FIXTURES.resolve("events/valid/replay_airborne.json").toFile());
 
-        Configuration conf = new Configuration();
-        conf.set(PipelineOptions.GENERIC_TYPES, false);
-        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
-        env.configure(conf); // not getExecutionEnvironment(conf): that starts a private cluster
-        env.setParallelism(2);
-
-        JobConfig cfg =
-                JobConfig.of(Map.of("reference-data-dir", REFERENCE.toAbsolutePath().toString()));
-        // Like Kafka (key = hex → one partition per aircraft): every line of one aircraft goes to
-        // the
-        // same parse subtask, in order. Plain round-robin would reorder an aircraft's reports.
-        DataStream<String> raw =
-                env.fromData(input().toArray(new String[0]))
-                        .setParallelism(1)
-                        .partitionCustom(new HexPartitioner(), new HexOfLine());
-        Pipeline.Outputs out = Pipeline.build(raw, cfg);
+        StreamExecutionEnvironment env = environment();
+        Pipeline.Outputs out = Pipeline.build(rawInput(env), config());
 
         CloseableIterator<DlqMessage> dlqIt = out.dlq().collectAsync();
         CloseableIterator<EnrichedEvent> enrichedIt = out.enriched().collectAsync();
@@ -137,6 +133,7 @@ class PipelineMiniClusterTest {
         CloseableIterator<Alert> alertsIt = out.alerts().collectAsync();
         CloseableIterator<IngestStat> ingestionIt = out.ingestion().collectAsync();
         CloseableIterator<String> linesIt = out.influxLines().collectAsync();
+        CloseableIterator<HBaseRow> hbaseIt = out.hbaseRows().collectAsync();
 
         env.executeAsync("realtime-pipeline-test");
 
@@ -148,6 +145,39 @@ class PipelineMiniClusterTest {
         drain(alertsIt, alerts);
         drain(ingestionIt, ingestion);
         drain(linesIt, influxLines);
+        drain(hbaseIt, hbaseRows);
+    }
+
+    /** The same job and input again, collecting only the HBase rows (determinism test). */
+    private static void runJobForHBaseRowsOnly() throws Exception {
+        StreamExecutionEnvironment env = environment();
+        CloseableIterator<HBaseRow> it =
+                Pipeline.build(rawInput(env), config()).hbaseRows().collectAsync();
+        env.executeAsync("realtime-pipeline-test-run-2");
+        drain(it, hbaseRowsSecondRun);
+    }
+
+    private static StreamExecutionEnvironment environment() {
+        Configuration conf = new Configuration();
+        conf.set(PipelineOptions.GENERIC_TYPES, false);
+        StreamExecutionEnvironment env = StreamExecutionEnvironment.getExecutionEnvironment();
+        env.configure(conf); // not getExecutionEnvironment(conf): that starts a private cluster
+        env.setParallelism(2);
+        return env;
+    }
+
+    private static JobConfig config() {
+        return JobConfig.of(Map.of("reference-data-dir", REFERENCE.toAbsolutePath().toString()));
+    }
+
+    /**
+     * Like Kafka (key = hex → one partition per aircraft): every line of one aircraft goes to the
+     * same parse subtask, in order. Plain round-robin would reorder an aircraft's reports.
+     */
+    private static DataStream<String> rawInput(StreamExecutionEnvironment env) throws IOException {
+        return env.fromData(input().toArray(new String[0]))
+                .setParallelism(1)
+                .partitionCustom(new HexPartitioner(), new HexOfLine());
     }
 
     /**
@@ -440,6 +470,66 @@ class PipelineMiniClusterTest {
         // ingestion counts use processing-time windows, which may not fire before a short
         // bounded job ends; whatever is emitted must be well formed
         assertThat(ingestion).allSatisfy(s -> assertThat(s.source).isIn("replay", "unknown"));
+    }
+
+    @Test
+    void hbaseStateRowsHoldTheLatestStateAndCounters() {
+        List<HBaseRow> aState =
+                rows("adsb:aircraft", A).filter(r -> r.get("s", "lat") != null).toList();
+        HBaseRow latest =
+                aState.stream()
+                        .max(java.util.Comparator.comparingLong(r -> r.timestamp))
+                        .orElseThrow();
+        assertThat(latest.timestamp).isEqualTo(T + 120_000); // throttled to 10 s: 0, 10 … 120 s
+        assertThat(latest.get("s", "squawk")).isEqualTo("7700");
+        assertThat(latest.get("s", "country")).isEqualTo("EGY");
+        assertThat(latest.get("c", "positions_today")).isEqualTo("25"); // no duplicate, no late one
+        assertThat(aState).hasSize(13);
+
+        assertThat(rows("adsb:aircraft", A).filter(r -> r.get("c", "alerts_today") != null))
+                .extracting(r -> r.get("c", "last_alert_type") + "=" + r.get("c", "alerts_today"))
+                .containsExactly("squawk_7700=1");
+        assertThat(rows("adsb:aircraft", B).filter(r -> r.get("c", "alerts_today") != null))
+                .extracting(r -> r.get("c", "last_alert_type") + "=" + r.get("c", "alerts_today"))
+                .containsExactlyInAnyOrder("rapid_descent=1", "signal_lost=2");
+    }
+
+    @Test
+    void oneFlightPerAircraftClosedAtTheEnd() {
+        for (String hex : List.of(A, B, C)) {
+            List<HBaseRow> flights = rows("adsb:flights", hex).toList();
+            assertThat(flights.stream().map(r -> r.rowKey).distinct())
+                    .as("flight keys of %s", hex)
+                    .containsExactly(RowKeys.flight(hex, T));
+            assertThat(flights)
+                    .filteredOn(r -> "closed".equals(r.get("f", "status")))
+                    .singleElement()
+                    .satisfies(r -> assertThat(r.get("f", "start_ts")).isEqualTo(Long.toString(T)));
+        }
+        HBaseRow cClosed =
+                rows("adsb:flights", C)
+                        .filter(r -> "closed".equals(r.get("f", "status")))
+                        .findFirst()
+                        .orElseThrow();
+        assertThat(cClosed.get("f", "origin")).isEqualTo("HECA"); // took off on the ground there
+        assertThat(cClosed.get("f", "max_alt_ft")).isEqualTo("1500");
+        assertThat(cClosed.get("f", "positions")).isEqualTo("7");
+        assertThat(cClosed.get("f", "end_ts")).isEqualTo(Long.toString(T + 30_000));
+    }
+
+    @Test
+    void secondRunWritesExactlyTheSameRows() {
+        assertThat(hbaseRows).isNotEmpty();
+        assertThat(hbaseRowsSecondRun).containsExactlyInAnyOrderElementsOf(hbaseRows);
+    }
+
+    private static Stream<HBaseRow> rows(String table, String hex) {
+        return hbaseRows.stream()
+                .filter(r -> r.table.equals(table))
+                .filter(
+                        r ->
+                                r.rowKey.equals(hex)
+                                        || r.rowKey.startsWith(RowKeys.flightPrefix(hex)));
     }
 
     private static Set<Long> windowEnds(List<AirspaceStat> stats) {

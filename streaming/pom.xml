@@ -44,6 +44,9 @@
 
     <!-- Libraries bundled into the job jars -->
     <influxdb.client.version>8.0.0</influxdb.client.version>
+    <!-- Shaded HBase client: its own copies of protobuf/netty/guava are relocated, so they cannot clash
+         with Flink's. Same version as the cluster (docs/VERSIONS.md). -->
+    <hbase.version>2.6.7-hadoop3</hbase.version>
     <jackson.version>2.23.1</jackson.version>
     <json.schema.validator.version>1.5.9</json.schema.validator.version>
     <jts.version>1.20.0</jts.version>
@@ -128,6 +131,11 @@
         <version>${jackson.version}</version>
         <type>pom</type>
         <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.apache.hbase</groupId>
+        <artifactId>hbase-shaded-client</artifactId>
+        <version>${hbase.version}</version>
       </dependency>
       <dependency>
         <groupId>com.networknt</groupId>

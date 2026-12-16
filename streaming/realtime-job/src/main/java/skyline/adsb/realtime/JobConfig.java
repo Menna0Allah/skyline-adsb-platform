@@ -35,7 +35,10 @@ public final class JobConfig implements Serializable {
                     Map.entry("reference-data-dir", "REFERENCE_DATA_DIR"),
                     Map.entry("window-size-s", "WINDOW_SIZE_S"),
                     Map.entry("window-slide-s", "WINDOW_SLIDE_S"),
-                    Map.entry("watermark-ooo-s", "WATERMARK_OUT_OF_ORDERNESS_S"));
+                    Map.entry("watermark-ooo-s", "WATERMARK_OUT_OF_ORDERNESS_S"),
+                    Map.entry("hbase-bootstrap", "HBASE_BOOTSTRAP_SERVERS"),
+                    Map.entry("hbase-table-aircraft", "HBASE_TABLE_AIRCRAFT"),
+                    Map.entry("hbase-table-flights", "HBASE_TABLE_FLIGHTS"));
 
     private static final Map<String, String> DEFAULTS =
             Map.ofEntries(
@@ -58,7 +61,15 @@ public final class JobConfig implements Serializable {
                     Map.entry("position-interval-s", "5"),
                     Map.entry("airport-radius-km", "15"),
                     Map.entry("ingest-window-s", "15"),
-                    Map.entry("alerts-transaction-timeout-min", "15"));
+                    Map.entry("alerts-transaction-timeout-min", "15"),
+                    Map.entry("hbase-bootstrap", "hbase-master:16000"),
+                    Map.entry("hbase-table-aircraft", "adsb:aircraft"),
+                    Map.entry("hbase-table-flights", "adsb:flights"),
+                    Map.entry("hbase-state-interval-s", "10"),
+                    Map.entry("hbase-state-ttl-h", "26"),
+                    Map.entry("hbase-flush-interval-ms", "1000"),
+                    Map.entry("flight-gap-min", "20"),
+                    Map.entry("flight-update-interval-s", "60"));
 
     public static JobConfig from(String[] args, Map<String, String> env) {
         Map<String, String> v = new HashMap<>(DEFAULTS);
