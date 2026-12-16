@@ -4,6 +4,8 @@ Runs at 03:00 UTC for the day before (D = run date - 1; ``dag_run.conf {"day": "
 another day, e.g. ``make airflow CMD="dags test adsb_daily -c '{\\"day\\": \\"2026-12-13\\"}'"``).
 One Spark job at a time (they share the 6 GB YARN pool with Flink job 2):
 
+0. ``scheduled_run_enabled``: with ``ADSB_NIGHTLY=off`` a *scheduled* run skips everything (backfill
+   and manual runs go on);
 1. ``wait_for_official_release``: the release files are on disk (``ADSB_ARCHIVE_DOWNLOAD=off``, the
    default: you put days in ``data/archive/``), or GitHub has published it (``on``);
 2. ``download_official``: only with ``ADSB_ARCHIVE_DOWNLOAD=on`` (~3.2 GB per day and instance);
@@ -57,6 +59,15 @@ def release_ready(day: str) -> bool:
     return True
 
 
+def scheduled_run_enabled(dag_run) -> bool:
+    """ShortCircuit: False (skip the whole run) for a scheduled run while ADSB_NIGHTLY=off."""
+    run_type = str(getattr(dag_run, "run_type", "") or "").lower()
+    if run_type.endswith("scheduled") and not settings.NIGHTLY:
+        print("ADSB_NIGHTLY=off: scheduled run skipped (backfill and manual runs still work)")
+        return False
+    return True
+
+
 def live_complete(day: str) -> bool:
     """Sensor: all 24 raw/live hour folders of ``day`` (always True with ADSB_REQUIRE_LIVE=off)."""
     if not settings.REQUIRE_LIVE:
@@ -99,6 +110,10 @@ with DAG(
     tags=["adsb", "batch"],
     doc_md=__doc__,
 ):
+    enabled = ShortCircuitOperator(
+        task_id="scheduled_run_enabled", python_callable=scheduled_run_enabled
+    )
+
     wait_release = PythonSensor(
         task_id="wait_for_official_release",
         python_callable=release_ready,
@@ -198,6 +213,7 @@ with DAG(
     )
 
     chain(
+        enabled,
         wait_release,
         download_official(DAY),
         *ingests,

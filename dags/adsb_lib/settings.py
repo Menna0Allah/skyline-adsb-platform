@@ -24,6 +24,9 @@ DOWNLOAD_MAX_KB_S = int(os.environ.get("ADSB_DOWNLOAD_MAX_KB_S", "0") or 0)
 OFFICIAL_INSTANCES = [
     i.strip() for i in os.environ.get("ADSB_OFFICIAL_INSTANCES", "prod-0").split(",") if i.strip()
 ]
+# off: scheduled (nightly/catchup) runs end at once without doing anything; backfill and manual runs
+# still work. For development, where no release is downloaded every night.
+NIGHTLY = _flag("ADSB_NIGHTLY", "on")
 # Wait for all 24 hours of raw/live before cleaning (off while there is no live feed in dev)
 REQUIRE_LIVE = _flag("ADSB_REQUIRE_LIVE")
 # First data day of adsb_daily's schedule (its first run is the next morning)

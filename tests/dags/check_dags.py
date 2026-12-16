@@ -29,7 +29,7 @@ def check_parse():
 def check_daily(bag) -> None:
     dag = bag.dags["adsb_daily"]
     order = []
-    task = dag.get_task("wait_for_official_release")
+    task = dag.get_task("scheduled_run_enabled")
     while True:
         order.append(task.task_id)
         nxt = list(task.downstream_list)
@@ -38,6 +38,7 @@ def check_daily(bag) -> None:
         assert len(nxt) == 1, f"{task.task_id} fans out: one Spark job at a time"
         task = nxt[0]
     assert order == [
+        "scheduled_run_enabled",
         "wait_for_official_release",
         "download_official",
         "ingest_official_prod_0",
@@ -88,6 +89,24 @@ def check_daily(bag) -> None:
         }
         assert env.from_string(adsb_daily.DAY).render(ctx) == day
         assert env.from_string(adsb_daily.PREV_DAY).render(ctx) == prev
+
+
+def check_nightly_switch() -> None:
+    import adsb_daily
+
+    from adsb_lib import settings
+
+    run = type("R", (), {})
+    for nightly, run_type, expected in (
+        (True, "scheduled", True),
+        (False, "scheduled", False),
+        (False, "backfill", True),
+        (False, "manual", True),
+    ):
+        settings.NIGHTLY = nightly
+        run.run_type = run_type
+        assert adsb_daily.scheduled_run_enabled(run) is expected, (nightly, run_type)
+    settings.NIGHTLY = True
 
 
 def check_hourly(bag) -> None:
@@ -167,6 +186,7 @@ if __name__ == "__main__":
     for check in (
         lambda: check_daily(bag),
         check_cleanup,
+        check_nightly_switch,
         lambda: check_hourly(bag),
         check_sensors,
         check_alerts,
