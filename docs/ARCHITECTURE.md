@@ -107,10 +107,11 @@ KafkaSource (group `hdfs-archiver`) → validate independently of job 1 (the two
 ### 3.5 HBase
 | Table | Row key | Column families | Purpose |
 |---|---|---|---|
-| `adsb:aircraft` | `hex` (already uniformly distributed) | `s` (state: last lat/lon/alt/gs/track/callsign/ts), `c` (counters: positions_today, alerts_total, last_alert) | current state of any aircraft in ms |
+| `adsb:aircraft` | `hex` (already uniformly distributed) | `s` (state: last lat/lon/alt/gs/track/callsign/ts), `c` (counters per UTC day: positions_today, alerts_today, last_alert_type/ts; ADR-0011) | current state of any aircraft in ms |
 | `adsb:flights` | `hex#<Long.MAX_VALUE − start_ts>` | `f` (start/end ts, origin/destination airport guess, max alt, callsign) | newest-first flight history per aircraft |
 
-Pre-split `adsb:aircraft` into 8 regions on hex ranges `0..f`. TTL on `adsb:flights` = 365 days.
+Pre-split `adsb:aircraft` into 8 regions and `adsb:flights` into 4 on hex ranges `0..f`. TTL on `adsb:flights` = 365 days.
+Columns, write rules and cell timestamps: DATA_CONTRACTS §9, ADR-0011.
 
 ### 3.6 HDFS layout
 ```
