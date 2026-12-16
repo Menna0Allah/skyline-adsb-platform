@@ -2,6 +2,8 @@
 
 Phase 3 builds the real-time application: **Kafka messages → Flink processing → InfluxDB results → Grafana dashboard**.
 
+Phase 4 extends the same Flink job with per-aircraft state and flight summaries in HBase. The shared connection points are `Pipeline.java` (enriched reports and alerts feed the HBase state operator) and `RealtimeJob.java` (attaches both database sinks). See the [Phase 4 reference](PHASE_4_REFERENCE.md) for the connecting files, processing flow, and HBase implementation.
+
 This guide covers the Phase 3 implementation and the shared files it depends on. **★ marks the most important files to study first.** Infrastructure and ingestion from earlier phases are included as dependencies. HBase functionality belongs to Phase 4, and the archive job belongs to Phase 5.
 
 The inventory omits generated build output and Python package initializer files. Some shared helpers were introduced by later refactoring; this guide describes how the current project supports Phase 3.

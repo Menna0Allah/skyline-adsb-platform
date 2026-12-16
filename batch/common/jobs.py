@@ -28,6 +28,7 @@ CLEAN_POSITIONS = "clean/positions"
 FLIGHTS = "curated/flights"
 DAILY_KPIS = "curated/daily_kpis"
 RECONCILE = "curated/reconcile"
+DQ_RESULTS = "quality/results"
 AIRPORTS_CSV = "reference/ourairports/airports.csv"
 
 # Display time zone of the dashboards (CLAUDE.md §6); stored times stay UTC.

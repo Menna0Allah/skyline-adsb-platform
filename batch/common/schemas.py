@@ -115,3 +115,19 @@ DAILY_KPIS = StructType(
         StructField("computed_at", LongType()),
     ]
 )
+
+# adsb.dq_results (40_dq_results.sql)
+DQ_RESULTS = StructType(
+    [
+        StructField("run_id", StringType()),
+        StructField("check_name", StringType()),
+        StructField("target_table", StringType()),
+        StructField("observed", DoubleType()),
+        StructField("threshold", DoubleType()),
+        StructField("comparator", StringType()),
+        StructField("passed", BooleanType()),
+        StructField("severity", StringType()),
+        StructField("details", StringType()),
+        StructField("checked_at", LongType()),
+    ]
+)

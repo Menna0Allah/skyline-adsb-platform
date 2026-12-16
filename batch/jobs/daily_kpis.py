@@ -30,6 +30,15 @@ from batch.common.schemas import CLEAN, DAILY_KPIS, FLIGHTS, RECONCILE
 
 JOB = "daily_kpis"
 TOP_N = 20
+# Metrics with dimension "all" (the data-quality job checks that each one exists)
+TOTALS = (
+    "flights_total",
+    "aircraft_total",
+    "positions_total",
+    "avg_flight_duration_min",
+    "military_flights",
+    "emergency_flights",
+)
 ALL = "all"
 
 
@@ -66,20 +75,12 @@ def kpis(flights: DataFrame, positions: DataFrame, reconcile: DataFrame) -> Data
             F.countDistinct("hex").alias("aircraft_total"),
         )
     )
-    names = [
-        "flights_total",
-        "aircraft_total",
-        "positions_total",
-        "avg_flight_duration_min",
-        "military_flights",
-        "emergency_flights",
-    ]
     stacked = totals.select(
         F.explode(
             F.array(
                 *[
                     F.struct(F.lit(n).alias("metric"), F.col(n).cast("double").alias("value"))
-                    for n in names
+                    for n in TOTALS
                 ]
             )
         ).alias("kv")

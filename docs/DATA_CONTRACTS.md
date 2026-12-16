@@ -700,7 +700,7 @@ only the metadata, never the files. Paths come from `${hivevar:data_root}` (defa
 | `flights` | `/data/curated/flights` | `dt` (UTC of `start_ts`) | Spark `build_flights` (6) | `flight_key` (`hex#start_ts`), `hex`, `callsign`, `registration`, `aircraft_type`, `airline_icao`, `start_ts`, `end_ts`, `duration_s`, `positions`, `max_alt_ft`, `first_/last_lat/lon`, `origin_icao`, `destination_icao`, `is_military`, `had_emergency`; gap rule 20 min as in HBase (ADR-0011) |
 | `daily_kpis` | `/data/curated/daily_kpis` | `dt` | Spark `daily_kpis` (6) | `metric`, `dimension`, `value` (double), `computed_at`: long format = InfluxDB `adsb_daily`/`daily_kpis` (ARCHITECTURE §3.8) |
 | `reconcile` | `/data/curated/reconcile` | `dt` | Spark `reconcile` (6.2b) | `source` (`live` \| `replay`), `official_/observed_/matched_/extra_hex_minutes`, `coverage_pct`, `window_start_ts`/`window_end_ts`, `window_official_hex_minutes`, `window_coverage_pct`, `computed_at`; §11.2 |
-| `dq_results` | `/data/quality/results` | `dt` | `batch/quality` (6) | `run_id`, `check_name`, `target_table`, `observed`, `threshold`, `comparator`, `passed`, `severity` (`error` \| `warn`), `details`, `checked_at` |
+| `dq_results` | `/data/quality/results` | `dt` | `batch/quality` (6.3, §12) | `run_id`, `check_name`, `target_table`, `observed`, `threshold`, `comparator`, `passed`, `severity` (`error` \| `warn`), `details`, `checked_at` |
 
 Types: Parquet `int32` → `INT`, `int64` → `BIGINT`, `double` → `DOUBLE`, `boolean` → `BOOLEAN`, string → `STRING`;
 times stay epoch ms `BIGINT` (convert in SQL: `from_unixtime(event_ts DIV 1000)`). Partition columns are `STRING`
@@ -787,3 +787,43 @@ Each run prints one line `adsb-job <name>: {…counts…}` in the driver log (`m
 
 Duplicate checks on the raw live table: `count(*) = count(DISTINCT kafka_partition, kafka_offset)` (archiver wrote
 each record once); `count(DISTINCT event_id)` is lower when an event reached Kafka twice (kept on purpose).
+
+## 12. Data quality (`batch/quality`, task 6.3)
+
+`batch/quality/run_checks.py --dt D [--run-id …] [--threshold <table>.<check>=<value> …]` (`make dq DT=D`) runs
+after `daily_kpis`. It measures day D, writes **one row per check** to `adsb.dq_results` (`quality/results/dt=D`, a
+re-run replaces the day; `run_id` = Airflow run id or `manual-<epoch ms>`), prints one line per failed check, and only
+then **exits with an error if any `error` check failed** (Airflow task red, the reason queryable). `warn` checks are
+recorded only. A check whose value cannot be measured (e.g. a ratio of an empty table) **fails**: no data is not good
+data. Definitions: `batch/quality/checks.py` (pure, unit-tested), measurements: `run_checks.py`.
+
+| Table | Check | Measures | Passes if | Severity |
+|---|---|---|---|---|
+| `raw_official_positions` | `row_count` | rows of day D (all instances) | `>= 100000` | error |
+| `clean_positions` | `row_count` | rows of day D | `>= 100000` | error |
+| `clean_positions` | `aircraft` | distinct hex | `>= 200` | error |
+| `clean_positions` | `null_ratio_required` | share of rows with hex, event_ts, lat or lon NULL | `== 0` | error |
+| `clean_positions` | `null_ratio_alt` | share of rows with alt_baro_ft NULL | `<= 0.2` | warn |
+| `clean_positions` | `outside_region_ratio` | share of official rows outside REGION_BBOX | `== 0` | error |
+| `clean_positions` | `alt_out_of_range_ratio` | share of rows with alt_baro_ft outside -1,500 … 60,000 ft | `<= 0.001` | warn |
+| `clean_positions` | `gs_out_of_range_ratio` | share of rows with gs_kt outside 0 … 1,000 kt | `<= 0.001` | warn |
+| `clean_positions` | `off_day_ratio` | share of rows whose event_ts is not on D | `== 0` | error |
+| `clean_positions` | `duplicate_rate` | share of rows repeating an earlier (hex, event_ts) | `< 0.005` | error |
+| `clean_positions` | `freshness_hours` | hours from D 00:00 UTC to the newest position (the day is complete) | `>= 23` | error |
+| `flights` | `row_count` | flights that start on D | `>= 100` | error |
+| `flights` | `negative_duration` | flights with end_ts < start_ts | `== 0` | error |
+| `flights` | `off_day_ratio` | share of flights whose start_ts is not on D | `== 0` | error |
+| `flights` | `origin_ratio` | share of flights with an origin airport | `>= 0.1` | warn |
+| `daily_kpis` | `missing_totals` | of the 6 'all' totals, how many are missing | `== 0` | error |
+| `daily_kpis` | `flights_total_mismatch` | |flights_total - rows of flights| (the two must agree) | `== 0` | error |
+| `reconcile` | `row_count` | one row each for live and replay | `== 2` | error |
+| `raw_live_positions` | `row_count` | rows of day D (no live data in dev) | `>= 1` | warn |
+
+Notes: `outside_region_ratio` covers official rows only (the poller's query radius may reach past `REGION_BBOX`);
+`duplicate_rate` counts rows repeating an earlier (hex, event_ts) after dedupe (ADR-0010 removes exact and near
+duplicates, so this guards that step); `freshness_hours` ≥ 23 means the newest position is after 23:00 UTC of D,
+i.e. the day's data is complete. Row-count thresholds suit one regional day (2026-12-13: 615,664 official rows,
+3,288 flights); lower them per run with `--threshold` (tests do).
+
+Read a failed run: `make beeline SQL="select target_table, check_name, observed, comparator, threshold, details
+from adsb.dq_results where dt='D' and not passed"` (after `make hive-partitions TABLES=dq_results`).

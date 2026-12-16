@@ -29,7 +29,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: dq help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -116,6 +116,10 @@ spark-smoke: env-check ## Spark: PySpark smoke job (Python 3.12 driver/executors
 spark-submit: env-check ## Spark: submit a job: make spark-submit JOB=batch/jobs/<job>.py ARGS="--dt 2026-12-13"
 	@test -n "$(JOB)" || { echo "usage: make spark-submit JOB=batch/jobs/<job>.py [ARGS=…]" >&2; exit 2; }
 	@$(SPARK_CLIENT) submit /opt/adsb/$(JOB) $(ARGS)
+
+dq: env-check ## Data-quality checks of one day -> adsb.dq_results (fails on an error check): make dq DT=2026-12-13
+	@test -n "$(DT)" || { echo "usage: make dq DT=YYYY-MM-DD [ARGS='--threshold clean_positions.row_count=50000']" >&2; exit 2; }
+	@$(SPARK_CLIENT) submit /opt/adsb/batch/quality/run_checks.py --dt $(DT) $(ARGS)
 
 spark-logs: env-check ## Spark: stdout of a finished YARN application: make spark-logs APP=application_…
 	@test -n "$(APP)" || { echo "usage: make spark-logs APP=application_…" >&2; exit 2; }
