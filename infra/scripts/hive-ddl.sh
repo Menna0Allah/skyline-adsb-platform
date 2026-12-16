@@ -22,6 +22,7 @@ declare -A EXPECTED=(
   [clean_positions]="$DATA_ROOT/clean/positions"
   [flights]="$DATA_ROOT/curated/flights"
   [daily_kpis]="$DATA_ROOT/curated/daily_kpis"
+  [reconcile]="$DATA_ROOT/curated/reconcile"
   [dq_results]="$DATA_ROOT/quality/results"
 )
 

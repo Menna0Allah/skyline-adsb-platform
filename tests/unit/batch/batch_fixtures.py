@@ -43,3 +43,49 @@ def write_release(
             suffix = "a" + "abcdefghijklmnopqrstuvwxyz"[n]
             Path(f"{tar_path}.{suffix}").write_bytes(data[start : start + split_bytes])
     return folder
+
+
+# --- small tables for the curated-layer tests -------------------------------------------------
+
+T_DAY = 1_797_120_000_000  # 2026-12-13T00:00:00Z
+MIN = 60_000
+
+AIRPORTS_HEADER = (
+    '"id","ident","type","name","latitude_deg","longitude_deg","elevation_ft","continent",'
+    '"iso_country","iso_region","municipality","scheduled_service","icao_code","iata_code",'
+    '"gps_code","local_code","home_link","wikipedia_link","keywords"'
+)
+# (ident, type, lat, lon, icao_code, gps_code)
+AIRPORTS = [
+    ("HECA", "large_airport", 30.1219, 31.4056, "HECA", "HECA"),
+    ("HEAX", "medium_airport", 31.1839, 29.9489, "", "HEAX"),  # code from gps_code
+    ("EG-0001", "small_airport", 30.10, 31.40, "", ""),  # small: never used
+    ("OMDB", "large_airport", 25.2528, 55.3644, "OMDB", "OMDB"),
+]
+HECA = (30.1219, 31.4056)
+HEAX = (31.1839, 29.9489)
+
+
+def write_airports(folder: Path) -> str:
+    """A tiny OurAirports-format CSV; returns its path."""
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / "airports.csv"
+    lines = [AIRPORTS_HEADER]
+    for n, (ident, kind, lat, lon, icao, gps) in enumerate(AIRPORTS):
+        lines.append(
+            f'{n},"{ident}","{kind}","{ident} airport",{lat},{lon},100,"AF","EG","EG-C",'
+            f'"Somewhere","yes","{icao}",,"{gps}",,,,'
+        )
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return str(path)
+
+
+def write_table(spark, rows: list[dict], schema, path: str, partition: dict[str, str]) -> None:
+    """Append ``rows`` (dicts; missing fields = NULL) as one partition of a Parquet table."""
+    from pyspark.sql import functions as F
+
+    data = [tuple(r.get(f) for f in schema.fieldNames()) for r in rows]
+    df = spark.createDataFrame(data, schema)
+    for key, value in partition.items():
+        df = df.withColumn(key, F.lit(value))
+    df.write.mode("append").partitionBy(*partition).parquet(path)

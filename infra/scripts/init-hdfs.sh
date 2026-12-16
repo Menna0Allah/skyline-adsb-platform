@@ -24,6 +24,8 @@ DIRS=(
   "/data/curated|775"
   "/data/curated/flights|775"
   "/data/curated/daily_kpis|775"
+  "/data/curated/reconcile|775"  # Spark reconcile: live/replay coverage vs the official archive
+  "/data/reference|775"          # lookup files for Spark (make reference-hdfs)
   "/data/quality|775"
   "/data/quality/results|775"
   # Flink state

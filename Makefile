@@ -29,7 +29,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -75,6 +75,14 @@ influx-setup: env-check ## InfluxDB: bucket adsb_daily + scoped tokens written i
 
 hdfs-init: env-check ## Create the HDFS directory tree (idempotent)
 	$(COMPOSE) exec -T namenode bash /opt/adsb/scripts/init-hdfs.sh
+
+# Lookup files for the Spark jobs (build_flights): the local download (make reference-data) is streamed
+# into HDFS through the namenode's stdin. Idempotent (-f overwrites).
+reference-hdfs: env-check ## Copy reference-data/ourairports/airports.csv to hdfs:///data/reference/ (after make reference-data)
+	@test -s reference-data/ourairports/airports.csv || { echo "missing reference-data/ourairports/airports.csv: run make reference-data" >&2; exit 1; }
+	$(COMPOSE) exec -T namenode hdfs dfs -mkdir -p /data/reference/ourairports
+	$(COMPOSE) exec -T namenode hdfs dfs -put -f - /data/reference/ourairports/airports.csv < reference-data/ourairports/airports.csv
+	$(COMPOSE) exec -T namenode hdfs dfs -ls /data/reference/ourairports
 
 hbase-tables: env-check ## HBase: namespace adsb + tables aircraft (8 regions) and flights (TTL 365 d), then check them (idempotent)
 	$(COMPOSE) exec -T hbase-master bash /opt/adsb/scripts/create-hbase-tables.sh

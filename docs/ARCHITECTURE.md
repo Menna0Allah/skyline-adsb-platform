@@ -140,6 +140,10 @@ DAG `adsb_daily` (schedule `0 3 * * *` UTC, `catchup=True`, `max_active_runs=1`)
 11. `add_hive_partitions` — `MSCK REPAIR` / `ALTER TABLE ADD PARTITION`
 12. `compact_small_files` — rewrite yesterday's `/data/raw/live/` hours into ≤ 4 files per hour
 
+Order as built (task 6.2b, DATA_CONTRACTS §11.2): `reconcile` (9) runs **before** `daily_kpis` (7), which copies its
+coverage %, and `build_flights` also rebuilds D-1 (flights that landed after midnight). Reconcile results live in their
+own table `adsb.reconcile`.
+
 Hourly DAG `adsb_hourly_partitions`: register the new live partition in Hive.
 Failure callback → Slack webhook. Retries 3 with exponential backoff.
 

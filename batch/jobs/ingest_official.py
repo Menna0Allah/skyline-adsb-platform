@@ -37,7 +37,6 @@ from typing import Any
 
 from pyspark import StorageLevel
 from pyspark.sql import DataFrame, SparkSession
-from pyspark.sql import functions as F
 
 from batch.common import jobs
 from batch.common.schemas import RAW_OFFICIAL
@@ -190,17 +189,7 @@ def run_job(
         )
 
     out = jobs.path(data_root, jobs.RAW_OFFICIAL)
-    # Overwrite only the partition(s) present in the data: dt=<day>/instance=<instance>.
-    spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
-    (
-        df.withColumn("dt", F.lit(day))
-        .withColumn("instance", F.lit(instance))
-        .coalesce(1)
-        .sortWithinPartitions("hex", "event_ts")
-        .write.mode("overwrite")
-        .partitionBy("dt", "instance")
-        .parquet(out)
-    )
+    jobs.write_partition(spark, df, out, {"dt": day, "instance": instance}, ["hex", "event_ts"])
     counts = {
         "dt": day,
         "instance": instance,

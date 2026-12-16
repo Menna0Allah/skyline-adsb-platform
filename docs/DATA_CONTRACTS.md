@@ -699,6 +699,7 @@ only the metadata, never the files. Paths come from `${hivevar:data_root}` (defa
 | `clean_positions` | `/data/clean/positions` | `dt` | Spark `clean_positions` (6) | event v1 position fields + `origin` (`official` \| `live`); deduped by `event_id` + near-duplicate rule (ADR-0010), official preferred; §11.1 |
 | `flights` | `/data/curated/flights` | `dt` (UTC of `start_ts`) | Spark `build_flights` (6) | `flight_key` (`hex#start_ts`), `hex`, `callsign`, `registration`, `aircraft_type`, `airline_icao`, `start_ts`, `end_ts`, `duration_s`, `positions`, `max_alt_ft`, `first_/last_lat/lon`, `origin_icao`, `destination_icao`, `is_military`, `had_emergency`; gap rule 20 min as in HBase (ADR-0011) |
 | `daily_kpis` | `/data/curated/daily_kpis` | `dt` | Spark `daily_kpis` (6) | `metric`, `dimension`, `value` (double), `computed_at`: long format = InfluxDB `adsb_daily`/`daily_kpis` (ARCHITECTURE §3.8) |
+| `reconcile` | `/data/curated/reconcile` | `dt` | Spark `reconcile` (6.2b) | `source` (`live` \| `replay`), `official_/observed_/matched_/extra_hex_minutes`, `coverage_pct`, `window_start_ts`/`window_end_ts`, `window_official_hex_minutes`, `window_coverage_pct`, `computed_at`; §11.2 |
 | `dq_results` | `/data/quality/results` | `dt` | `batch/quality` (6) | `run_id`, `check_name`, `target_table`, `observed`, `threshold`, `comparator`, `passed`, `severity` (`error` \| `warn`), `details`, `checked_at` |
 
 Types: Parquet `int32` → `INT`, `int64` → `BIGINT`, `double` → `DOUBLE`, `boolean` → `BOOLEAN`, string → `STRING`;
@@ -728,6 +729,38 @@ fails the job and writes nothing (§2.5). Output: `raw/official/dt=D/instance=I`
 | Rule 1, exact | one row per `(hex, event_id)`. Kept copy: official before live; prod-0 → staging-0 → mlatonly-0 → others |
 | Rule 2, near-duplicate | per `hex` in `event_ts` order: same `lat` **and** `lon` as the last *kept* row and `event_ts` ≤ 2,000 ms later → dropped (ADR-0010, as in Flink `DedupeRule`) |
 | Output | `clean/positions/dt=D`, one file sorted by `hex, event_ts`; `origin` = `official` \| `live` |
+
+### 11.2 Curated layer: `flights`, `reconcile`, `daily_kpis` (task 6.2b)
+
+**`build_flights --dt D`** reads `clean_positions` D-1, D, D+1 and cuts each aircraft's positions at gaps
+**> 20 min** (= 20 min is the same flight; the HBase rule, ADR-0011). A flight belongs to the UTC day of its first
+position; `flight_key` = `hex#start_ts`. Callsign, registration, type = most frequent non-null value (tie: the
+smallest). `airline_icao` = prefix of a callsign matching `^[A-Z]{3}[0-9]` (§6). `is_military` = `db_flags` bit 1 on
+any row; `had_emergency` = squawk 7500/7600/7700 or `emergency` ≠ `none` on any row. Origin / destination = nearest
+OurAirports large/medium airport within 15 km (code: `icao_code`, else 4-char `gps_code`, else `ident`, §6) of the
+first / last low position (on the ground or ≤ 3,000 ft); NULL when none. Airports: `hdfs:///data/reference/
+ourairports/airports.csv` (`make reference-hdfs`). Because D+1 is missing on the night D runs, flights that land
+after midnight are cut short until D is built again: the nightly DAG also rebuilds D-1.
+
+**`reconcile --dt D [--live-dts …]`**: unit = distinct (hex, UTC minute). Official = `raw_official_positions`
+(all instances, `event_ts` on D). `live` = `raw_live_positions` with `source` live|receiver (minute of `event_ts`);
+`replay` = `source` replay, minute of `source_event_ts` (any `dt` folder, since a replay runs later; `--live-dts`
+limits the folders). `coverage_pct` = 100 × matched ÷ official over the day; `window_coverage_pct` = the same
+inside [first, last] minute the source saw. Fails when D has no official rows.
+
+**`daily_kpis --dt D`** (after `reconcile`): long format, one row per (metric, dimension):
+
+| metric | dimension | value |
+|---|---|---|
+| `flights_total`, `aircraft_total` (clean), `positions_total` (clean), `avg_flight_duration_min`, `military_flights`, `emergency_flights` | `all` | number |
+| `departures` / `arrivals` | origin / destination ICAO | flights |
+| `top_route` | `HECA-OMDB` (both ends known) | flights, top 20 |
+| `flights_by_airline` / `flights_by_aircraft_type` | ICAO prefix / type designator | flights, top 20 |
+| `flights_by_hour` | `00`…`23`, start hour in **Africa/Cairo** time (all 24 rows) | flights |
+| `coverage_pct` / `window_coverage_pct` | `live` \| `replay` | % from `reconcile` (NULL values left out) |
+
+Every curated job replaces exactly its `dt` partition; an empty result deletes the old partition instead
+(`batch/common/jobs.write_partition`), so a re-run always ends with what it computed.
 
 Each run prints one line `adsb-job <name>: {…counts…}` in the driver log (`make spark-logs`): for `clean_positions`
 `in_official`, `in_live`, `dropped_exact`, `dropped_near`, `kept`, `kept_official`, `kept_live`, `aircraft`.

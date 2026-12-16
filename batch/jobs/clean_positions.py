@@ -44,23 +44,13 @@ OTHER_INSTANCE_PRIORITY = 5
 LIVE_PRIORITY = 9
 
 
-def read_parquet(spark: SparkSession, path: str, schema) -> DataFrame:
-    """Parquet with partition folders, or an empty frame when the folder has no files yet."""
-    try:
-        return spark.read.schema(schema).parquet(path)
-    except Exception as exc:
-        if "PATH_NOT_FOUND" in str(exc) or "Path does not exist" in str(exc):
-            return spark.createDataFrame([], schema)
-        raise
-
-
 def day_filter(day: str) -> Column:
     """``event_ts`` (epoch ms) falls on ``day`` (UTC; the session time zone is UTC)."""
     return F.to_date(F.timestamp_millis(F.col("event_ts"))) == F.lit(day).cast("date")
 
 
 def official_rows(spark: SparkSession, data_root: str, day: str) -> DataFrame:
-    df = read_parquet(spark, jobs.path(data_root, jobs.RAW_OFFICIAL), RAW_OFFICIAL_READ)
+    df = jobs.read_parquet(spark, jobs.path(data_root, jobs.RAW_OFFICIAL), RAW_OFFICIAL_READ)
     priority = F.lit(OTHER_INSTANCE_PRIORITY)
     for instance, value in INSTANCE_PRIORITY.items():
         priority = F.when(F.col("instance") == instance, F.lit(value)).otherwise(priority)
@@ -72,7 +62,7 @@ def official_rows(spark: SparkSession, data_root: str, day: str) -> DataFrame:
 
 
 def live_rows(spark: SparkSession, data_root: str, day: str) -> DataFrame:
-    df = read_parquet(spark, jobs.path(data_root, jobs.RAW_LIVE), RAW_LIVE_READ)
+    df = jobs.read_parquet(spark, jobs.path(data_root, jobs.RAW_LIVE), RAW_LIVE_READ)
     return (
         df.where(F.col("dt") == day)
         .where(F.col("source").isin(*LIVE_SOURCES))
@@ -157,15 +147,7 @@ def run_job(spark: SparkSession, *, day: str, data_root: str) -> dict[str, Any]:
     started = time.time()
     clean, counts = build(spark, data_root, day)
     out = jobs.path(data_root, jobs.CLEAN_POSITIONS)
-    spark.conf.set("spark.sql.sources.partitionOverwriteMode", "dynamic")
-    (
-        clean.withColumn("dt", F.lit(day))
-        .coalesce(1)
-        .sortWithinPartitions("hex", "event_ts")
-        .write.mode("overwrite")
-        .partitionBy("dt")
-        .parquet(out)
-    )
+    jobs.write_partition(spark, clean, out, {"dt": day}, ["hex", "event_ts"])
     clean.unpersist()
     counts["output"] = f"{out}/dt={day}"
     counts["seconds"] = round(time.time() - started, 1)

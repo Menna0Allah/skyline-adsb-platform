@@ -62,3 +62,56 @@ RAW_LIVE_READ = StructType(
 # adsb.clean_positions (20_clean_positions.sql): file columns (+ partition dt when written).
 CLEAN = StructType([*POSITION_FIELDS, StructField("origin", StringType())])
 CLEAN_COLUMNS: list[str] = [f.name for f in CLEAN.fields]
+
+# adsb.flights (30_flights.sql)
+FLIGHTS = StructType(
+    [
+        StructField("flight_key", StringType()),
+        StructField("hex", StringType()),
+        StructField("callsign", StringType()),
+        StructField("registration", StringType()),
+        StructField("aircraft_type", StringType()),
+        StructField("airline_icao", StringType()),
+        StructField("start_ts", LongType()),
+        StructField("end_ts", LongType()),
+        StructField("duration_s", LongType()),
+        StructField("positions", LongType()),
+        StructField("max_alt_ft", IntegerType()),
+        StructField("first_lat", DoubleType()),
+        StructField("first_lon", DoubleType()),
+        StructField("last_lat", DoubleType()),
+        StructField("last_lon", DoubleType()),
+        StructField("origin_icao", StringType()),
+        StructField("destination_icao", StringType()),
+        StructField("is_military", BooleanType()),
+        StructField("had_emergency", BooleanType()),
+    ]
+)
+FLIGHTS_COLUMNS: list[str] = FLIGHTS.fieldNames()
+
+# adsb.reconcile (32_reconcile.sql)
+RECONCILE = StructType(
+    [
+        StructField("source", StringType()),
+        StructField("official_hex_minutes", LongType()),
+        StructField("observed_hex_minutes", LongType()),
+        StructField("matched_hex_minutes", LongType()),
+        StructField("extra_hex_minutes", LongType()),
+        StructField("coverage_pct", DoubleType()),
+        StructField("window_start_ts", LongType()),
+        StructField("window_end_ts", LongType()),
+        StructField("window_official_hex_minutes", LongType()),
+        StructField("window_coverage_pct", DoubleType()),
+        StructField("computed_at", LongType()),
+    ]
+)
+
+# adsb.daily_kpis (31_daily_kpis.sql)
+DAILY_KPIS = StructType(
+    [
+        StructField("metric", StringType()),
+        StructField("dimension", StringType()),
+        StructField("value", DoubleType()),
+        StructField("computed_at", LongType()),
+    ]
+)
