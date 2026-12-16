@@ -25,7 +25,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: help env-check build up down status topics influx-setup hdfs-init smoke-core logs lint-infra \
+.PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-shell smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
@@ -42,7 +42,7 @@ env-check:
 	   grep -qE '^GRAFANA_ADMIN_PASSWORD=(change-me)?\r?$$' .env; then \
 	  echo "Set GRAFANA_ADMIN_PASSWORD in .env first" >&2; exit 1; fi
 
-build: env-check ## Build all custom images (Hadoop, Flume, ingestion, flink-client)
+build: env-check ## Build all custom images (Hadoop, HBase, Flume, ingestion, flink-client)
 	$(COMPOSE) --profile '*' build
 
 # Core services have no profile, so they always start; PROFILE adds a group on top.
@@ -67,6 +67,9 @@ influx-setup: env-check ## InfluxDB: bucket adsb_daily + scoped tokens written i
 hdfs-init: env-check ## Create the HDFS directory tree (idempotent)
 	$(COMPOSE) exec -T namenode bash /opt/adsb/scripts/init-hdfs.sh
 
+hbase-shell: env-check ## Interactive HBase shell (realtime profile); pipe commands in: echo status | make hbase-shell
+	$(COMPOSE) exec $(if $(filter 0,$(shell test -t 0; echo $$?)),,-T) hbase-master hbase shell -n
+
 smoke-core: env-check ## Phase 1 acceptance checks: HDFS, YARN jobs, Kafka round trip
 	@bash infra/scripts/smoke-core.sh
 
@@ -77,7 +80,7 @@ SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 
 lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compose file
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh reference-data/download.sh \
-	  infra/docker/hadoop/entrypoint.sh infra/docker/flume/*.sh
+	  infra/docker/hadoop/entrypoint.sh infra/docker/hbase/entrypoint.sh infra/docker/flume/*.sh
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) -s bash ingestion/flume/flume-env.sh
 	$(COMPOSE) config -q && echo "compose file: valid"
 

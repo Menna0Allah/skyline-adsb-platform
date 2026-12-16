@@ -96,7 +96,7 @@ Acceptance ★ (demo to me) — ✅ passed 2026-12-16 (see PROGRESS LOG)
 **Goal:** millisecond lookups of any aircraft's current state and flight history.
 
 Tasks
-- [ ] 4.1 HBase 2.6 image (master + regionserver, ZooKeeper from Phase 1, root dir on HDFS).
+- [x] 4.1 HBase 2.6 image (master + regionserver, ZooKeeper from Phase 1, root dir on HDFS).
 - [ ] 4.2 `create-hbase-tables.sh`: `adsb` namespace, `aircraft` (pre-split 8), `flights` (TTL 365 d).
 - [ ] 4.3 Custom **HBase sink** (BufferedMutator, flush on checkpoint, idempotent puts) + flight-session logic in the realtime job (session gap 20 min → row in `flights`).
 - [ ] 4.4 Small CLI `tools/aircraft_lookup.py <hex>` that prints state + last 5 flights (via HBase REST/Thrift or Java shell wrapper) — for the demo.
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 4.1 HBase 2.6.7 image + master / regionserver / REST ✅
+- Done: `infra/docker/hbase` (`adsb/hbase:2.6.7`, FROM `eclipse-temurin:11.0.33.1_1-jre-jammy`; tarball downloaded by hand into `dist/` (git-ignored), SHA-512 checked in the build; docs removed; user `hadoop`, uid 1000). `entrypoint.sh` roles `master | regionserver | rest`, copies `core-site.xml` + `hdfs-site.xml` + `infra/config/hbase/hbase-site.xml` into `$HBASE_CONF_DIR` (`${env.X}` rendering like the Hadoop image). `hbase-site.xml`: distributed, rootdir `hdfs://namenode:8020/hbase`, ZooKeeper `zookeeper:2181` (`/hbase` znode), WAL provider `filesystem`, 10 handlers, REST on 8080 **read-only**. Compose services `hbase-master` (UI 16010), `hbase-regionserver` (UI 16030), `hbase-rest` (8080), profile `realtime`, no volumes (all data in HDFS), health checks: active master / RegionServer in the master's *live* list / REST `/version/cluster`. `.env.example`: `HBASE_*_MEM_LIMIT`/`HEAP`, `HBASE_REST_HOST_PORT`. `make hbase-shell`; `make status` lists the HBase UIs; `lint-infra` covers the new entrypoint. Docs: RUNBOOK §3 (prerequisites, commands, volumes), §4.1, §4.2, §4.3; VERSIONS (HBase row, JDK map).
+- Evidence: image built 1.95 GB on disk / 860 MB content (download 368 MiB, SHA-512 `2e0835a3…454ed82d` matches Apache). `status 'simple'` → `1 live servers` `hbase-regionserver:16020`, `0 dead servers`, `regions: 2` (hbase:meta + namespace). Master JMX `tag.liveRegionServers: hbase-regionserver,16020,…`, `deadRegionServers: ""`. REST `{"Version":"2.6.7-hadoop3"}`; a PUT → HTTP 403 (read-only). HDFS `/hbase` has `MasterData`, `WALs`, `data`, `hbase.id`. 0 `ERROR`/`Exception` lines in the three logs. RegionServer restart → healthy again in ≈ 20 s, still 0 dead servers. Memory: master 230 MiB / 512, regionserver 280 MiB / 1 GiB, REST 185 MiB / 320. `make status` 13/13 healthy; shellcheck clean; compose valid.
+- Issues / decisions: (1) First health checks never matched: HBase JMX prints `"key": "value"` (no space before the colon) → patterns use ` ?: ?`. (2) The RegionServer first registered as `adsb-hbase-regionserver-1.adsb-net` (the Master's reverse DNS); `hbase.unsafe.regionserver.hostname.disable.master.reversedns=true` makes it register as `hbase-regionserver`, the stable name clients connect to. (3) log4j2 declares file appenders under `/opt/hbase/logs` even with console logging → the directory exists and is writable; real logs go to `docker logs`. (4) Base is Temurin 11 JRE, not `adsb/hadoop`: the HBase tarball brings its own Hadoop 3.4.3 client, and an `adsb/hadoop` rebuild (new image id) would otherwise force an HBase rebuild.
+- Next: 4.2 `create-hbase-tables.sh` (`adsb` namespace, `aircraft` pre-split 8, `flights` TTL 365 d).
 
 ### 2026-12-16 — Phase 3 acceptance demo ✅ (Phase 3 complete)
 - Done: owner ran `make up PROFILE=realtime && make submit-realtime && make replay DATE=2026-12-13 SPEED=10 SCENARIO=demo DETACH=1`, then `make inject-fixtures` (new: 8 invalid fixtures + 1 event ×3 with the same `event_id`, hex `017ff9`, written to the spool as producer `acceptance`). New helpers: `make dedupe-check` (Flux) and job counters in `make status-realtime` (valid, DLQ by reason, dedupe drops, alerts); unit test `test_inject.py` (Python 94/94).

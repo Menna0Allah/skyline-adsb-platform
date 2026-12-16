@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  hbase-site.xml: settings of the HBase Master, RegionServer and REST server (ARCHITECTURE §3.5).
+  Mounted read-only by infra/docker-compose.yml and copied into $HBASE_CONF_DIR at start-up.
+  The HBase sink in the Flink job (Phase 4.3) only needs hbase.zookeeper.quorum from this file.
+-->
+<configuration>
+  <!-- Separate Master and RegionServer processes (not the all-in-one "standalone" mode). -->
+  <property>
+    <name>hbase.cluster.distributed</name>
+    <value>true</value>
+  </property>
+
+  <!-- Table data and write-ahead logs live in HDFS (directory created by make hdfs-init). -->
+  <property>
+    <name>hbase.rootdir</name>
+    <value>hdfs://namenode:8020/hbase</value>
+  </property>
+
+  <!-- The ZooKeeper from the core profile (ADR-0002). HBase does not start its own. -->
+  <property>
+    <name>hbase.zookeeper.quorum</name>
+    <value>zookeeper</value>
+  </property>
+  <property>
+    <name>hbase.zookeeper.property.clientPort</name>
+    <value>2181</value>
+  </property>
+  <property>
+    <name>zookeeper.znode.parent</name>
+    <value>/hbase</value>
+  </property>
+
+  <!-- Local scratch space inside the container (not HDFS). -->
+  <property>
+    <name>hbase.tmp.dir</name>
+    <value>/tmp/hbase</value>
+  </property>
+
+  <!-- Write-ahead log on the classic HDFS output stream: the simplest and most tested provider
+       ("asyncfs" depends on HDFS client internals). -->
+  <property>
+    <name>hbase.wal.provider</name>
+    <value>filesystem</value>
+  </property>
+
+  <!-- The RegionServer registers under its own hostname (hbase-regionserver), not the name the
+       Master finds by reverse DNS (adsb-hbase-regionserver-1.adsb-net). Clients such as the
+       Flink sink connect to the registered name, so it must be the stable compose hostname. -->
+  <property>
+    <name>hbase.unsafe.regionserver.hostname.disable.master.reversedns</name>
+    <value>true</value>
+  </property>
+
+  <!-- Small machine: fewer request handler threads than the default 30. -->
+  <property>
+    <name>hbase.regionserver.handler.count</name>
+    <value>10</value>
+  </property>
+
+  <!-- Web UIs (default ports, written down here because compose publishes them). -->
+  <property>
+    <name>hbase.master.info.port</name>
+    <value>16010</value>
+  </property>
+  <property>
+    <name>hbase.regionserver.info.port</name>
+    <value>16030</value>
+  </property>
+
+  <!-- REST server for the lookup CLI (task 4.4): read-only, so it cannot change any table. -->
+  <property>
+    <name>hbase.rest.port</name>
+    <value>8080</value>
+  </property>
+  <property>
+    <name>hbase.rest.info.port</name>
+    <value>8085</value>
+  </property>
+  <property>
+    <name>hbase.rest.readonly</name>
+    <value>true</value>
+  </property>
+</configuration>

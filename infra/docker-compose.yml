@@ -376,6 +376,91 @@ services:
       retries: 10
       start_period: 30s
 
+  # --- Per-aircraft state (Phase 4) -------------------------------------------
+  # HBase 2.6 (ARCHITECTURE §3.5, ADR-0005): one Master + one RegionServer, data in HDFS /hbase,
+  # coordination through the core ZooKeeper. No volumes: every byte HBase keeps is in HDFS.
+  # Tables: make hbase-tables (task 4.2). Shell: make hbase-shell.
+  hbase-master:
+    <<: &hbase
+      image: adsb/hbase:2.6.7
+      build:
+        context: ./docker/hbase
+      profiles: [realtime]
+      restart: unless-stopped
+      networks: [adsb]
+    hostname: hbase-master
+    command: ["master"]
+    environment:
+      TZ: UTC
+      HBASE_HEAPSIZE: ${HBASE_MASTER_HEAP:?set in .env}
+    volumes:
+      - &hbase-conf ./config/hbase:/opt/adsb/conf/hbase:ro
+      - &hbase-hadoop-conf ./config/hadoop:/opt/adsb/conf/hadoop:ro
+      - *adsb-scripts
+    ports:
+      - "127.0.0.1:16010:16010"   # Master web UI
+    mem_limit: ${HBASE_MASTER_MEM_LIMIT:?set in .env}
+    depends_on:
+      zookeeper:
+        condition: service_healthy
+      datanode:
+        condition: service_healthy    # HDFS out of safe mode = /hbase writable
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:16010/jmx?qry=Hadoop:service=HBase,name=Master,sub=Server' | grep -Eq '\"tag.isActiveMaster\" ?: ?\"true\"'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  hbase-regionserver:
+    <<: *hbase
+    hostname: hbase-regionserver
+    command: ["regionserver"]
+    environment:
+      TZ: UTC
+      HBASE_HEAPSIZE: ${HBASE_REGIONSERVER_HEAP:?set in .env}
+    volumes:
+      - *hbase-conf
+      - *hbase-hadoop-conf
+    ports:
+      - "127.0.0.1:16030:16030"   # RegionServer web UI
+    mem_limit: ${HBASE_REGIONSERVER_MEM_LIMIT:?set in .env}
+    depends_on:
+      hbase-master:
+        condition: service_healthy
+    healthcheck:
+      # Healthy = this RegionServer is in the Master's list of LIVE servers (not the dead list).
+      test: ["CMD-SHELL", "curl -sf 'http://hbase-master:16010/jmx?qry=Hadoop:service=HBase,name=Master,sub=Server' | grep -Eq '\"tag.liveRegionServers\" ?: ?\"[^\"]*hbase-regionserver'"]
+      interval: 15s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+
+  # Read-only REST gateway (hbase.rest.readonly) for the lookup CLI (task 4.4).
+  hbase-rest:
+    <<: *hbase
+    hostname: hbase-rest
+    command: ["rest"]
+    environment:
+      TZ: UTC
+      HBASE_HEAPSIZE: ${HBASE_REST_HEAP:?set in .env}
+    volumes:
+      - *hbase-conf
+      - *hbase-hadoop-conf
+    ports:
+      - "127.0.0.1:${HBASE_REST_HOST_PORT:-8080}:8080"   # REST API
+    mem_limit: ${HBASE_REST_MEM_LIMIT:?set in .env}
+    depends_on:
+      hbase-regionserver:
+        condition: service_healthy
+    healthcheck:
+      # Answers only if the gateway can reach the cluster.
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/version/cluster"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   # Producers are one-off containers started by make (profile "tools" never auto-starts):
   #   make replay-prepare DATE=…   make replay DATE=… SPEED=…   make poll CALLS=…
   replayer:

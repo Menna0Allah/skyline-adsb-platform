@@ -27,6 +27,8 @@ reference-data/**/*.dat
 reference-data/**/*.part
 # Flume tarball downloaded by hand for the image build (RUNBOOK)
 infra/docker/flume/dist/
+# HBase tarball, same procedure (RUNBOOK)
+infra/docker/hbase/dist/
 
 # IDE / OS
 .idea/

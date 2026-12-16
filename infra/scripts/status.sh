@@ -33,6 +33,8 @@ Web UIs (from Windows or WSL):
   YARN NodeManager  http://localhost:8042
   InfluxDB          http://localhost:8086   (realtime/batch profiles)
   Grafana           http://localhost:3000   (realtime/batch profiles; home = Live airspace)
+  HBase Master      http://localhost:16010  (realtime profile)
+  HBase REST        http://localhost:8080   (realtime profile, read-only)
 EOF
 
 [[ "$healthy" -eq "$total" ]]

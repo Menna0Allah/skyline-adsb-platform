@@ -64,7 +64,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make logs SERVICE=kafka` | Follow one service's logs (omit `SERVICE` for all) |
 | `make lint-infra` | shellcheck on all scripts + compose file validation |
 | `make down` | Stops and removes **containers** of every profile. Data volumes are kept |
-| `make up PROFILE=realtime` | Core + **Flume** + **InfluxDB** + **Grafana** (later also HBase). Refuses while `INFLUXDB_ADMIN_PASSWORD`/`INFLUXDB_ADMIN_TOKEN`/`GRAFANA_ADMIN_PASSWORD` are `change-me`. Safe while job 1 runs (recreates only services whose settings changed) |
+| `make up PROFILE=realtime` | Core + **Flume** + **InfluxDB** + **Grafana** + **HBase** (master, regionserver, read-only REST; Phase 4). Refuses while `INFLUXDB_ADMIN_PASSWORD`/`INFLUXDB_ADMIN_TOKEN`/`GRAFANA_ADMIN_PASSWORD` are `change-me`. Safe while job 1 runs (recreates only services whose settings changed) |
 | `make influx-setup` | After InfluxDB is up (idempotent): keeps `adsb_live` at 7 d, creates `adsb_daily` (infinite), finds or creates the scoped tokens and **writes them into `.env`** (`INFLUXDB_TOKEN` write-only, `INFLUXDB_GRAFANA_TOKEN` read-only), then proves their permissions with a test point (`setup_check`, expires with `adsb_live`) |
 | `make replay-prepare DATE=2026-12-13` | One-off per archive day (~5 min, CPU): builds `data/replay/<date>-prod-0/` from `data/archive/` (ADR-0009) |
 | `make replay DATE=2026-12-13 SPEED=10` | Replays the prepared day into the spool. Options: `SCENARIO=demo` (7700, rapid descent, holding at +2/+5/+8 min), `START=08:00` (UTC time of day), `DURATION=300` (s), `LOOP=1`, `DETACH=1` (background; stop with `make replay-stop`) |
@@ -76,6 +76,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make status-realtime` | YARN state, Flink job state, checkpoint counts and the latest checkpoint (duration, size, HDFS path), and the job counters since it started (`eventsValid`, `dlq_<reason>`, `dedupeDroppedId/Near`, `alertsRaised`). Exit 1 if not running |
 | `make inject-fixtures` | Phase 3 acceptance: writes the 8 invalid fixtures (`tests/fixtures/events/invalid`) and one valid event 3× (hex `017ff9`, callsign `DEMODUP1`, same `event_id`) into the spool (`acceptance-*.ndjson`). Expect `dlq_schema_violation` +8 and `dedupeDroppedId` +2 in `make status-realtime`, and 1 map position for `017ff9` (`make dedupe-check`: Flux count over the last 5 min) |
 | `make stop-realtime` | Stops job 1 with a **savepoint** in `/flink/savepoints/` and prints the `make submit-realtime FROM=…` line to resume. Use this (not `yarn application -kill`) for upgrades |
+| `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
 | `make reference-data` | Downloads the enrichment reference data (~16 MB: Natural Earth countries, OurAirports, OpenFlights airlines) into `reference-data/` (git-ignored, idempotent, `FORCE=1` to refresh). See `reference-data/README.md` |
 
 **Profiles.** Core services (HDFS, YARN, ZooKeeper, Kafka, Postgres) have no profile, so they always start.
@@ -83,7 +84,8 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 
 **Data.** Everything lives in Docker named volumes (`adsb_namenode`, `adsb_datanode`, `adsb_nodemanager`,
 `adsb_zookeeper-data`, `adsb_zookeeper-datalog`, `adsb_kafka-data`, `adsb_postgres-data`, and since Phase 2
-`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`, `adsb_grafana-data`) inside Docker's disk
+`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`, `adsb_grafana-data`; HBase has no volume: its tables and
+write-ahead logs live in HDFS under `/hbase`) inside Docker's disk
 on D:. `make down` keeps them. Deleting them (`docker compose … down -v`) **erases all platform data**:
 ask the owner first (CLAUDE.md §5).
 
@@ -110,6 +112,13 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
   `.env`, then `make up PROFILE=realtime` and `make influx-setup`. Lost the scoped tokens from `.env`? Re-run
   `make influx-setup`: it writes the same tokens back.
 
+**Phase 4 prerequisites (once).**
+- HBase tarball for the image build (368 MiB), downloaded by hand like Flume, from the repo root in PowerShell:
+  `curl.exe -L -o infra\docker\hbase\dist\hbase-2.6.7-hadoop3-bin.tar.gz https://dlcdn.apache.org/hbase/2.6.7/hbase-2.6.7-hadoop3-bin.tar.gz`
+  (the Dockerfile checks its SHA-512; `make build` or the first `make up PROFILE=realtime` builds `adsb/hbase:2.6.7`).
+- `make hdfs-init` must have created `/hbase` (owner `hadoop`) before HBase first starts.
+- New `.env` variables: `HBASE_*_MEM_LIMIT`, `HBASE_*_HEAP`, `HBASE_REST_HOST_PORT` (see `.env.example`).
+
 ## 4. Health checks
 
 ### 4.1 Web UIs (Windows browser or WSL)
@@ -121,6 +130,9 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 | YARN NodeManager | http://localhost:8042 |
 | InfluxDB (UI + API; log in as `INFLUXDB_ADMIN_USER`) | http://localhost:8086 |
 | **Grafana** (log in as `GRAFANA_ADMIN_USER`; home = Live airspace; kiosk view: `/d/live-airspace?kiosk`) | http://localhost:3000 |
+| HBase Master (region servers, tables, regions) | http://localhost:16010 |
+| HBase RegionServer | http://localhost:16030 |
+| HBase REST API (read-only; `/version/cluster`) | http://localhost:8080 |
 | Flink UI of job 1 (via the YARN proxy; link printed by `make submit-realtime` / `status-realtime`) | http://localhost:8088/proxy/&lt;application id&gt;/ |
 | Kafka (host tools) | `localhost:29092` |
 | Postgres (host tools) | `localhost:15432` |
@@ -133,6 +145,8 @@ $C exec namenode hdfs dfs -ls -R /data            # data lake zones
 $C exec resourcemanager yarn node -list           # 1 node, RUNNING
 $C exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe
 $C exec postgres psql -U postgres -l              # metastore + airflow databases
+echo "status 'simple'" | $C exec -T hbase-master hbase shell -n   # "1 live servers", "0 dead servers"
+curl -s -H 'Accept: application/json' http://localhost:8080/version/cluster   # {"Version":"2.6.7-hadoop3"}
 $C exec influxdb influx bucket list               # adsb_live 168h, adsb_daily infinite
 ```
 
@@ -169,13 +183,17 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | flink-client (one-off submit) | 1 GiB | – | only while `make submit-/stop-/status-realtime` runs |
 | **Flink job 1 on YARN** (inside nodemanager) | 2.5 GiB of the pool: JobManager 1 GiB + 1 TaskManager 1.5 GiB (2 slots) | JM heap 448 MiB | nodemanager 1.64 GiB in use with the job running (2026-12-16) |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
+| hbase-master (realtime) | 512 MiB | 320 MB | 230 MiB, no tables yet (2026-12-16) |
+| hbase-regionserver (realtime) | 1 GiB | 640 MB | 280 MiB, no tables yet (2026-12-16) |
+| hbase-rest (realtime) | 320 MiB | 160 MB | 185 MiB (2026-12-16) |
 
 How to read it:
 - **Daemons:** ≈ 5.1 GiB of limits. **YARN job pool:** 6 GiB (`YARN_NM_MEMORY_MB=6144`), used only while
   Flink/Spark jobs run (Flink job 1 = 2.5 GB measured config; planned: Flink job 2 ≈ 1.8 GB, one Spark job ≈ 1.9 GB).
 - Worst case for core with all jobs running ≈ 11 GiB, leaving ≈ 4.5 GiB of the 15.6 GiB Docker VM for the
   realtime/batch/monitoring services (InfluxDB, Grafana, Flume, HBase, Hive, Airflow, Prometheus).
-  That is tight: each later phase re-checks this table, and Airflow + Hive are expected to run only for
+  Realtime profile on top of core (Phase 4): Flume + InfluxDB + Grafana + HBase ≈ 3.5 GiB of limits,
+  ≈ 1.3 GiB in use (2026-12-16). That is tight: each later phase re-checks this table, and Airflow + Hive are expected to run only for
   the nightly batch.
 - Startup: `make up PROFILE=core` reaches 7/7 healthy in ≈ 30 s (warm images).
 
