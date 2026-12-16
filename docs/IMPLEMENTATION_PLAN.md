@@ -97,7 +97,7 @@ Acceptance ★ (demo to me) — ✅ passed 2026-12-16 (see PROGRESS LOG)
 
 Tasks
 - [x] 4.1 HBase 2.6 image (master + regionserver, ZooKeeper from Phase 1, root dir on HDFS).
-- [ ] 4.2 `create-hbase-tables.sh`: `adsb` namespace, `aircraft` (pre-split 8), `flights` (TTL 365 d).
+- [x] 4.2 `create-hbase-tables.sh`: `adsb` namespace, `aircraft` (pre-split 8), `flights` (TTL 365 d).
 - [ ] 4.3 Custom **HBase sink** (BufferedMutator, flush on checkpoint, idempotent puts) + flight-session logic in the realtime job (session gap 20 min → row in `flights`).
 - [ ] 4.4 Small CLI `tools/aircraft_lookup.py <hex>` that prints state + last 5 flights (via HBase REST/Thrift or Java shell wrapper) — for the demo.
 
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 4.2 HBase namespace + tables ✅
+- Done: `infra/scripts/create-hbase-tables.sh` (wrapper, runs in `hbase-master`) + `create-hbase-tables.rb` (JRuby on the Java Admin API, run with `hbase org.jruby.Main`), `make hbase-tables`. Namespace `adsb`; `adsb:aircraft` families `s` (in-memory, FAST_DIFF) + `c`, pre-split 8 on `2 4 6 8 a c e`; `adsb:flights` family `f`, TTL 365 d, pre-split 4 on `4 8 c` (addition: ARCHITECTURE asks only for `aircraft`). All families: 1 version, row bloom filter, Snappy. Idempotent (never drops/alters), then checks families/regions/TTL/enabled, exit 1 on a mismatch. Docs: DATA_CONTRACTS §9 (+ table of contents fixed), RUNBOOK §3.
+- Evidence: run 1 → `created`, runs 2 and 3 → `exists (left unchanged)` + `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`, `check adsb:flights families=f regions=4 ttl=365d enabled=true OK`, exit 0. Create path re-tested on a throwaway namespace `adsbtest` (created, checked OK, `describe` shows SNAPPY / FAST_DIFF / IN_MEMORY / `TTL => '31536000 SECONDS (365 DAYS)'`, then dropped). `list_regions 'adsb:aircraft'` → 8 ranges; put/get of `4b1814` works, `locate_region` puts `~2a0001` in region `e..`; test rows deleted (`count` 0). Snappy: `CompressionTest … snappy` → SUCCESS. shellcheck clean.
+- Issues / decisions: (1) Piping commands into `hbase shell` echoes every line (IRB), and `list_namespace` returns nil → plain JRuby script via `hbase org.jruby.Main` on the Admin API: quiet, and its checks can fail the run. (2) The client warns `ZKConnectionRegistry is deprecated` (HBase 2.5+ prefers the RPC registry via `hbase.client.bootstrap.servers`); the ZooKeeper registry still works in 2.6. Decide for the Flink sink in 4.3.
+- Next: 4.3 HBase sink + flight sessions (plan first: columns, write rate, ADR-0011).
 
 ### 2026-12-16 — 4.1 HBase 2.6.7 image + master / regionserver / REST ✅
 - Done: `infra/docker/hbase` (`adsb/hbase:2.6.7`, FROM `eclipse-temurin:11.0.33.1_1-jre-jammy`; tarball downloaded by hand into `dist/` (git-ignored), SHA-512 checked in the build; docs removed; user `hadoop`, uid 1000). `entrypoint.sh` roles `master | regionserver | rest`, copies `core-site.xml` + `hdfs-site.xml` + `infra/config/hbase/hbase-site.xml` into `$HBASE_CONF_DIR` (`${env.X}` rendering like the Hadoop image). `hbase-site.xml`: distributed, rootdir `hdfs://namenode:8020/hbase`, ZooKeeper `zookeeper:2181` (`/hbase` znode), WAL provider `filesystem`, 10 handlers, REST on 8080 **read-only**. Compose services `hbase-master` (UI 16010), `hbase-regionserver` (UI 16030), `hbase-rest` (8080), profile `realtime`, no volumes (all data in HDFS), health checks: active master / RegionServer in the master's *live* list / REST `/version/cluster`. `.env.example`: `HBASE_*_MEM_LIMIT`/`HEAP`, `HBASE_REST_HOST_PORT`. `make hbase-shell`; `make status` lists the HBase UIs; `lint-infra` covers the new entrypoint. Docs: RUNBOOK §3 (prerequisites, commands, volumes), §4.1, §4.2, §4.3; VERSIONS (HBase row, JDK map).

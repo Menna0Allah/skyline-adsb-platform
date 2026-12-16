@@ -9,7 +9,12 @@ the event schema, Kafka topics, HDFS/Hive tables, HBase tables and InfluxDB buck
 | 2. adsb.lol archive traces | Phase 0, task 0.5 ✅ |
 | 3. Position event v1 + field mappings | Phase 0, task 0.6 ✅ |
 | 4. Kafka topics | Phase 1, task 1.4 ✅ |
-| 5. HDFS / Hive, HBase, InfluxDB | Phases 3–6 |
+| 5. Spool files and Flume | Phase 2 ✅ |
+| 6. Enrichment | Phase 3, task 3.2 ✅ |
+| 7. InfluxDB sink | Phase 3, task 3.4 ✅ |
+| 8. Realtime job outputs (InfluxDB points, Kafka sinks) | Phase 3, tasks 3.3 + 3.5 ✅ |
+| 9. HBase tables | Phase 4: tables 4.2 ✅, columns + row writes 4.3 |
+| HDFS / Hive tables | Phases 5–6 |
 
 ---
 
@@ -556,4 +561,28 @@ map positions are throttled per aircraft (5 s) instead of a 15 s window emitter.
 **Latency** (ADR-0008): `airspace` values appear when the watermark passes the window end, i.e. up to
 slide 15 s + out-of-orderness 60 s after the position. Map points, alerts (except `signal_lost`, which waits for
 the watermark) and `ingestion` do not wait for windows.
+
+## 9. HBase tables (Phase 4, ARCHITECTURE §3.5)
+
+Created by `make hbase-tables` (`infra/scripts/create-hbase-tables.sh` + `.rb`, Java Admin API): idempotent,
+never drops or alters an existing table, then checks families / regions / TTL and exits 1 on a mismatch.
+Names can be overridden with `HBASE_NAMESPACE`, `HBASE_TABLE_AIRCRAFT`, `HBASE_TABLE_FLIGHTS`.
+
+| Table | Row key | Families | Regions (split keys) | TTL |
+|---|---|---|---|---|
+| `adsb:aircraft` | `hex` (event `hex`, lowercase 6 hex digits; non-ICAO `~xxxxxx`) | `s` state, `c` counters | 8 (`2 4 6 8 a c e`); `~` keys sort into the last region | none |
+| `adsb:flights` | `hex#<Long.MAX_VALUE − start_ts>` (zero-padded to 19 digits in 4.3, so keys sort newest flight first) | `f` flight | 4 (`4 8 c`) | 365 days |
+
+Every family: `VERSIONS => 1` (only the latest value is kept), `BLOOMFILTER => ROW` (fast point lookups by row
+key), `COMPRESSION => SNAPPY` (pure Java in HBase 2.6, checked with `CompressionTest`). `s` and `f` also use
+`DATA_BLOCK_ENCODING => FAST_DIFF` (neighbouring keys share long prefixes); `s` has `IN_MEMORY => true`
+(read on every lookup, so it gets priority in the block cache).
+
+Why pre-split: the first hex digit of an ICAO address is spread evenly enough that 8 (or 4) ranges share the
+writes from the start, instead of one region taking everything until HBase splits it.
+`adsb:flights` is split too (4 regions, same rule): a small addition to ARCHITECTURE §3.5, which only asks
+for `aircraft`.
+
+Columns (qualifiers) and write rules (idempotent puts, flush on checkpoint) are defined with the HBase sink
+in task 4.3.
 

@@ -76,6 +76,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make status-realtime` | YARN state, Flink job state, checkpoint counts and the latest checkpoint (duration, size, HDFS path), and the job counters since it started (`eventsValid`, `dlq_<reason>`, `dedupeDroppedId/Near`, `alertsRaised`). Exit 1 if not running |
 | `make inject-fixtures` | Phase 3 acceptance: writes the 8 invalid fixtures (`tests/fixtures/events/invalid`) and one valid event 3× (hex `017ff9`, callsign `DEMODUP1`, same `event_id`) into the spool (`acceptance-*.ndjson`). Expect `dlq_schema_violation` +8 and `dedupeDroppedId` +2 in `make status-realtime`, and 1 map position for `017ff9` (`make dedupe-check`: Flux count over the last 5 min) |
 | `make stop-realtime` | Stops job 1 with a **savepoint** in `/flink/savepoints/` and prints the `make submit-realtime FROM=…` line to resume. Use this (not `yarn application -kill`) for upgrades |
+| `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
 | `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
 | `make reference-data` | Downloads the enrichment reference data (~16 MB: Natural Earth countries, OurAirports, OpenFlights airlines) into `reference-data/` (git-ignored, idempotent, `FORCE=1` to refresh). See `reference-data/README.md` |
 
@@ -116,7 +117,7 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 - HBase tarball for the image build (368 MiB), downloaded by hand like Flume, from the repo root in PowerShell:
   `curl.exe -L -o infra\docker\hbase\dist\hbase-2.6.7-hadoop3-bin.tar.gz https://dlcdn.apache.org/hbase/2.6.7/hbase-2.6.7-hadoop3-bin.tar.gz`
   (the Dockerfile checks its SHA-512; `make build` or the first `make up PROFILE=realtime` builds `adsb/hbase:2.6.7`).
-- `make hdfs-init` must have created `/hbase` (owner `hadoop`) before HBase first starts.
+- `make hdfs-init` must have created `/hbase` (owner `hadoop`) before HBase first starts; then `make hbase-tables`.
 - New `.env` variables: `HBASE_*_MEM_LIMIT`, `HBASE_*_HEAP`, `HBASE_REST_HOST_PORT` (see `.env.example`).
 
 ## 4. Health checks

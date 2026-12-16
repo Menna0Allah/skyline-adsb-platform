@@ -25,7 +25,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-shell smoke-core logs lint-infra \
+.PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
@@ -66,6 +66,9 @@ influx-setup: env-check ## InfluxDB: bucket adsb_daily + scoped tokens written i
 
 hdfs-init: env-check ## Create the HDFS directory tree (idempotent)
 	$(COMPOSE) exec -T namenode bash /opt/adsb/scripts/init-hdfs.sh
+
+hbase-tables: env-check ## HBase: namespace adsb + tables aircraft (8 regions) and flights (TTL 365 d), then check them (idempotent)
+	$(COMPOSE) exec -T hbase-master bash /opt/adsb/scripts/create-hbase-tables.sh
 
 hbase-shell: env-check ## Interactive HBase shell (realtime profile); pipe commands in: echo status | make hbase-shell
 	$(COMPOSE) exec $(if $(filter 0,$(shell test -t 0; echo $$?)),,-T) hbase-master hbase shell -n
