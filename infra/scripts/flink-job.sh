@@ -17,7 +17,7 @@
 # in its UI and logs, but not program arguments.
 set -euo pipefail
 
-action="${1:?usage: flink-job.sh submit|stop|status <job>}"
+action="${1:?usage: flink-job.sh submit|stop|status|orphans <job>}"
 job="${2:?usage: flink-job.sh submit|stop|status <job>}"
 
 SAVEPOINT_DIR=hdfs://namenode:8020/flink/savepoints
@@ -237,9 +237,56 @@ counters() {
   done
 }
 
+# Leftover in-progress files of job 2 after a crash (RUNBOOK §5.4). Each checkpoint finishes the open
+# part files; a crash leaves the file opened after the last checkpoint behind as a hidden
+# `.part-…inprogress…` file. The job restored from that checkpoint re-reads those records from Kafka
+# and writes them again, so the leftover is never needed (Hive ignores hidden files anyway).
+# Safe rule: only while the job is RUNNING with ≥ 1 checkpoint completed since its start (on restore,
+# Flink commits every file the checkpoint still needs), a hidden file last modified before the newest
+# completed checkpoint was triggered is an orphan: a live job finishes every open file at each checkpoint.
+# Not "older than the job's start": the NameNode closes an abandoned file about 20 min after its writer
+# died (lease recovery) and that sets its modification time to the recovery time (RUNBOOK §5.4).
+# Lists them; APPLY=1 deletes them.
+orphans() {
+  [[ "$job" == archive ]] || fail "orphans: only for job archive"
+  local id jid overview started completed ckpt cutoff paths=() stamps
+  id=$(app_id)
+  [[ -n "$id" ]] || fail "$APP_NAME is not running: start it first (a stopped job may still need its files)"
+  jid=$(flink_job_id "$id")
+  [[ -n "$jid" ]] || fail "no RUNNING Flink job in $id"
+  overview=$(rest "$id" "jobs/$jid") || fail "Flink REST API not reachable through the YARN proxy"
+  started=$(json_num start-time <<<"$overview")
+  ckpt=$(rest "$id" "jobs/$jid/checkpoints") || fail "checkpoint statistics not available"
+  completed=$(json_num completed <<<"$ckpt")
+  [[ "${completed:-0}" -ge 1 ]] || fail "job $jid has no completed checkpoint yet: try again after one interval"
+  cutoff=$(grep -o '"latest":{"completed":{[^}]*' <<<"$ckpt" | json_num trigger_timestamp)
+  [[ -n "$cutoff" ]] || fail "no completed checkpoint in the statistics of job $jid"
+  mapfile -t paths < <(hdfs dfs -ls -R "${ARCHIVE_OUTPUT_PATH#hdfs://namenode:8020}" \
+    "${ARCHIVE_INVALID_PATH#hdfs://namenode:8020}" 2>/dev/null | awk '$1 ~ /^-/ && $NF ~ /\/\.[^\/]*inprogress/ { print $NF }')
+  local orphan=()
+  if [[ ${#paths[@]} -gt 0 ]]; then
+    mapfile -t stamps < <(hdfs dfs -stat '%Y' "${paths[@]}")
+    for i in "${!paths[@]}"; do
+      [[ "${stamps[$i]}" -lt "$cutoff" ]] && orphan+=("${paths[$i]}")
+    done
+  fi
+  echo "job $jid started $(date -u -d "@$((started / 1000))" +%FT%TZ), $completed checkpoints," \
+    "newest triggered $(date -u -d "@$((cutoff / 1000))" +%FT%TZ);" \
+    "${#paths[@]} in-progress files, ${#orphan[@]} orphaned:"
+  [[ ${#orphan[@]} -eq 0 ]] && return 0
+  printf '  %s\n' "${orphan[@]}"
+  if [[ "${APPLY:-0}" == 1 ]]; then
+    hdfs dfs -rm "${orphan[@]}" >/dev/null
+    echo "deleted ${#orphan[@]} orphaned files"
+  else
+    echo "dry run: delete them with APPLY=1"
+  fi
+}
+
 case "$action" in
   submit) submit ;;
   stop) stop ;;
   status) status ;;
-  *) fail "unknown action '$action' (submit|stop|status)" ;;
+  orphans) orphans ;;
+  *) fail "unknown action '$action' (submit|stop|status|orphans)" ;;
 esac

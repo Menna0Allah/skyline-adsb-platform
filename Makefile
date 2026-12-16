@@ -26,7 +26,7 @@ define todo
 endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
-        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
+        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -117,6 +117,9 @@ stop-archive: env-check ## Stop Flink job 2 with a savepoint (prints the path to
 
 status-archive: env-check ## Flink job 2: YARN/job state, checkpoints, counters, newest Parquet files on HDFS
 	$(COMPOSE) run --rm flink-client bash /opt/adsb/scripts/flink-job.sh status archive
+
+archive-orphans: env-check ## Job 2: list in-progress files left by a crash (job must be running); APPLY=1 deletes them
+	$(COMPOSE) run --rm -e APPLY="$(APPLY)" flink-client bash /opt/adsb/scripts/flink-job.sh orphans archive
 
 replay-prepare: env-check ## One-off: build the regional replay set for DATE (reads data/archive)
 	@test -n "$(DATE)" || { echo "usage: make replay-prepare DATE=YYYY-MM-DD" >&2; exit 1; }

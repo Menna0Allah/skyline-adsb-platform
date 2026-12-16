@@ -78,6 +78,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make stop-realtime` | Stops job 1 with a **savepoint** in `/flink/savepoints/` and prints the `make submit-realtime FROM=…` line to resume. Use this (not `yarn application -kill`) for upgrades |
 | `make submit-archive` | Builds and submits **Flink job 2** `hdfs-archiver` (Kafka → Parquet on HDFS, Phase 5) like job 1, with its own small containers: JobManager 768 MiB + 1 TaskManager 1 GiB, 1 slot, heap state backend (`ARCHIVE_*` in `.env`). Refuses if `/data/raw/live` or `/data/raw/live_invalid` is missing (`make hdfs-init`). First start reads the topic from the **earliest** retained record (`ARCHIVE_STARTING_OFFSETS`); afterwards from its checkpointed offsets. `FROM=<savepoint or chk-N path>` restores |
 | `make status-archive` | Like `status-realtime`, plus the counters `archivedValid` / `archivedInvalid_<reason>`, the newest `dt=/hour=` partitions (files, MiB) and the number of **in-progress files older than 10 min** (should be 0: files are finished on every checkpoint, every 5 min) |
+| `make archive-orphans` | Lists hidden in-progress files left behind by a crash of job 2 (§5.4): `… 1 in-progress files, 1 orphaned:` + paths, `dry run: delete them with APPLY=1`. Refuses unless job 2 is RUNNING with ≥ 1 checkpoint since its start; only hidden files last changed before the newest completed checkpoint count (a live job finishes its open files at every checkpoint). `APPLY=1` deletes them |
 | `make stop-archive` | Stops job 2 with a savepoint (prints the `make submit-archive FROM=…` line). Open Parquet files are finished by the savepoint |
 | `make up PROFILE=batch` | Core + Flume + InfluxDB + Grafana + **Hive** (Phase 5): `hive-metastore` (Thrift 9083, inside the network; runs `schematool -initOrUpgradeSchema` on every start: creates the schema in Postgres once, then only checks it) and `hiveserver2` (JDBC `127.0.0.1:10000`, web UI `http://localhost:10002`). Queries run inside HiveServer2 (Tez local mode, ADR-0012) |
 | `make hive-ddl` | Creates database `adsb` and the 7 external tables from `batch/sql/` (idempotent), then checks each: `check adsb.raw_live_positions /data/raw/live partitions=dt,hour OK` … `hive-ddl: 7 tables OK`; exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §11) |
@@ -285,6 +286,24 @@ after ~21 real minutes (ADR-0009): at +25 min, 74 of 602 flights were closed and
 still 0 duplicates.
 Seen once: after resuming a Phase 3 savepoint, pending "signal lost" timers of the earlier run fire, so a few
 aircraft rows hold only alert counters (`c:*`) from before the replay. Correct, and expected after a restore.
+
+### 5.4 Flink job 2: NodeManager killed while writing (Phase 5 acceptance, 2026-12-16)
+
+Only one NodeManager runs both containers of job 2 (JobManager + TaskManager), so killing it stops the whole job.
+Without Flink HA, recovery = resume from the newest retained checkpoint (owner's decision, Phase 5).
+
+| Step | Commands | Result |
+|---|---|---|
+| Load | `make replay DATE=2026-12-13 SPEED=10 START=10:00 DURATION=900 DETACH=1` (14:51 UTC) | ×10 replay into Kafka for 15 min |
+| Kill | 2 min after checkpoint `chk-16` (14:56): `docker kill adsb-nodemanager-1` (14:58) | one hidden `.part-…inprogress…` file open; YARN still shows the app RUNNING (a lost node is noticed only after ~10 min) |
+| Stop YARN's own retry | `docker compose … exec resourcemanager yarn application -kill <app>` **before** the NodeManager is back | otherwise YARN starts attempt 2 (`yarn.application-attempts: 2`) with **empty state** from Kafka's committed offsets: never let it complete a checkpoint |
+| Restart | `docker compose … start nodemanager` (healthy in < 1 min), then `make submit-archive FROM=hdfs://namenode:8020/flink/checkpoints/<old job id>/chk-16` (newest `chk-*`: `hdfs dfs -ls -t /flink/checkpoints/<job id>`) | new app `_0006` RUNNING, REST `checkpoints.latest.restored.id = 16`; it catches up on the records Kafka received meanwhile |
+| Check | after the replay and one more checkpoint: `make hive-partitions`, then counts in beeline vs `kafka-get-offsets.sh` | **Hive 468,302 + 43 invalid = 468,345 = Kafka**; distinct `(kafka_partition, kafka_offset)` = 468,302 → no record lost, none twice |
+| Clean up | `make archive-orphans`, then `make archive-orphans APPLY=1` | 1 orphan: the file opened after `chk-16` by the dead run. Its records were re-read from Kafka after the restore, so it is not needed. Afterwards `make status-archive` → `in-progress files older than 10 min: 0`. Note: ~20 min after the kill the NameNode closes the abandoned file (lease recovery) and its time changes to then; a first version of the rule ("older than the job's start") missed it for that reason |
+
+Why no duplicates: the checkpoint holds the Kafka offsets *and* the list of files it covers, together. Restoring
+from it rewinds the reading position to exactly the data in the committed files. Everything after that is read
+again into new files; the half-written file of the dead run stays hidden and is never committed.
 
 ### Dashboards (Grafana)
 - Provisioned from files on every start: datasource `InfluxDB adsb` (uid `influxdb-adsb`, Flux, read-only token)
