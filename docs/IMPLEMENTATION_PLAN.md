@@ -114,7 +114,7 @@ Acceptance
 Tasks
 - [x] 5.1 Archive job: KafkaSource (group `hdfs-archiver`), validation, Parquet `FileSink`, bucket assigner on event_ts `dt=/hour=`, roll on checkpoint. `make submit-archive`.
 - [x] 5.2 Hive metastore + HiveServer2 containers (Postgres backend).
-- [ ] 5.3 `batch/sql/` DDL: `raw_live_positions`, `raw_official_positions`, `clean_positions`, `flights`, `daily_kpis`, `dq_results` (external, partitioned, Parquet).
+- [x] 5.3 `batch/sql/` DDL: `raw_live_positions`, `raw_official_positions`, `clean_positions`, `flights`, `daily_kpis`, `dq_results` (external, partitioned, Parquet).
 - [ ] 5.4 Hourly Airflow DAG or script to register partitions (Airflow container arrives in Phase 6; use a script now, move into DAG then).
 
 Acceptance
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 5.3 Hive DDL: database `adsb` + 7 external tables ✅
+- Done: `batch/sql/00_database.sql` … `40_dq_results.sql`: `raw_live_positions`, `raw_live_invalid` (addition: rejected records), `raw_official_positions` (`dt`, `instance`), `clean_positions`, `flights`, `daily_kpis` (long format = InfluxDB `adsb_daily`), `dq_results`; all EXTERNAL Parquet/Snappy, purge off, locations from `${hivevar:data_root}`, column comments. `infra/scripts/hive-ddl.sh` + `make hive-ddl` (pipes the files to beeline, filters the image's log4j chatter, keeps beeline's exit code, then checks type/location/partition columns of each table). `make beeline` documented. Hive runs as HDFS user **`hive`** (compose comment, `init-hdfs.sh`: owner of `/user/hive/*` and scratch root `/tmp/hive` 733). Docs: DATA_CONTRACTS §11, RUNBOOK §3 (command, trap 4), ADR-0012 decision 4, CLAUDE.md §8.
+- Evidence: `make hive-ddl` → 7 × `check adsb.<table> <location> partitions=… OK`, `hive-ddl: 7 tables OK`; second and third runs identical, exit 0; a failing query exits 2 with the `Error:` line. One-off `MSCK REPAIR` (5.4 automates it) → 6 partitions `2026-12-15/15` … `2026-12-16/08`. **Hive `raw_live_positions` 381,401 + `raw_live_invalid` 41 = 381,442 = Kafka end offsets**; distinct `(kafka_partition, kafka_offset)` = 381,401 (no archiver duplicates); distinct `event_id` 381,397 (4 events reached Kafka twice, e.g. the `DEMODUP1` copies of 3.x: kept in raw by design). Tez local query over all partitions ≈ 30 s; HiveServer2 1.01 GiB / 1.5 GiB afterwards.
+- Issues / decisions: (1) `MSCK REPAIR` failed `User: hadoop is not allowed to impersonate hadoop`: with `HADOOP_USER_NAME` set, Hive builds a proxy login for every HDFS call. Fixed by running Hive as plain user `hive` (read-only on `/data`) instead of adding a proxy-user rule to the NameNode (would need an HDFS config reload while both Flink jobs depend on it). (2) Then HiveServer2 could not use `/tmp/hive/_resultscache_` left by the old identity (700, owner `hadoop`) → `init-hdfs.sh` owns `/tmp/hive` for `hive`; HiveServer2 recovered by itself. (3) The image's log4j debug output cannot be turned off from outside; filtered in the script.
+- Next: 5.4 partition registration script (`make hive-partitions`: hourly, only existing folders, idempotent), then Phase 5 acceptance (15-min replay, count ≈ Kafka, NodeManager kill).
 
 ### 2026-12-16 — 5.2 Hive metastore + HiveServer2 ✅
 - Done: `infra/docker/hive` (`adsb/hive:4.1.0` = official `apache/hive:4.1.0` + pgjdbc **42.7.15**, downloaded by hand into `dist/` (git-ignored), SHA-1 checked in the build). `infra/config/hive/hive-site.xml` (metastore DB from `${env.HIVE_METASTORE_*}`, no password in the file; warehouse `/user/hive/warehouse`, external `/user/hive/external`; doAs off; Tez **local mode** in HiveServer2; `hive.compute.query.using.stats=false`; scratch `/tmp/hive` on HDFS). Compose `x-hive` + `hive-metastore` (Thrift 9083, `schematool -initOrUpgradeSchema` on every start, health = port open) + `hiveserver2` (JDBC `127.0.0.1:10000`, UI `10002`, health = UI), profile `batch`, no volumes, user `hadoop` for HDFS. `make beeline [SQL=…]`; `init-hdfs.sh` `/user/hive/{,warehouse,external}`; `status.sh` lists the UI; `.env.example` `HIVE_METASTORE_*`/`HIVESERVER2_*` (compose defaults). ADR-0012 (Hive = catalog + ad-hoc SQL, Tez local mode), accepted by the owner. Docs: RUNBOOK §3 (commands, prerequisites, the image's three traps), §4.3; VERSIONS (pgjdbc row, open check closed).

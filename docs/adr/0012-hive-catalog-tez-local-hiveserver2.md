@@ -26,7 +26,11 @@ partition registration). Daily volume is ~1–2 M rows, a few hundred MB of Parq
    the HiveServer2 container (heap 1 GiB, limit 1.5 GiB), not on YARN.
 3. `hive.compute.query.using.stats=false`: Flink keeps adding files to the open hour, so `count(*)` must count,
    never answer from stored statistics.
-4. Metastore and HiveServer2 are two containers of one image (`adsb/hive:4.1.0` = official image + Postgres
+4. Hive acts in HDFS as its own user **`hive`** (no `HADOOP_USER_NAME`, no impersonation): it can read the data
+   lake (`/data`, 775, owner `hadoop`) but not change it, and it owns only `/user/hive` and `/tmp/hive`. Flink
+   and Spark write the data; Hive registers and reads it. (Added in task 5.3: with `HADOOP_USER_NAME` set, Hive
+   proxies every HDFS call and the NameNode refused it.)
+5. Metastore and HiveServer2 are two containers of one image (`adsb/hive:4.1.0` = official image + Postgres
    JDBC driver), profile `batch`, no volumes (metadata in Postgres, data in HDFS).
 
 ## Consequences

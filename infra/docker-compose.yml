@@ -40,7 +40,10 @@ x-hive: &hive
   networks: [adsb]
   environment: &hive-env
     TZ: UTC
-    HADOOP_USER_NAME: hadoop          # HDFS identity: owner of /data (simple authentication)
+    # HDFS identity = the OS user `hive` (simple authentication). Deliberately NOT HADOOP_USER_NAME:
+    # when it is set, Hive wraps every HDFS call in a proxy login ("hadoop acting for hadoop") that the
+    # NameNode refuses ("not allowed to impersonate"). `hive` may read /data (775) but not write it:
+    # Hive is the catalog; Flink and Spark write the data (ADR-0012).
     DB_DRIVER: postgres
     # Our config is mounted straight into the image's conf dir. (HIVE_CUSTOM_CONF_DIR is not used: the
     # image's entrypoint links those files with `find`, which the image does not contain.)

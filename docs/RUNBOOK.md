@@ -80,6 +80,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make status-archive` | Like `status-realtime`, plus the counters `archivedValid` / `archivedInvalid_<reason>`, the newest `dt=/hour=` partitions (files, MiB) and the number of **in-progress files older than 10 min** (should be 0: files are finished on every checkpoint, every 5 min) |
 | `make stop-archive` | Stops job 2 with a savepoint (prints the `make submit-archive FROM=…` line). Open Parquet files are finished by the savepoint |
 | `make up PROFILE=batch` | Core + Flume + InfluxDB + Grafana + **Hive** (Phase 5): `hive-metastore` (Thrift 9083, inside the network; runs `schematool -initOrUpgradeSchema` on every start: creates the schema in Postgres once, then only checks it) and `hiveserver2` (JDBC `127.0.0.1:10000`, web UI `http://localhost:10002`). Queries run inside HiveServer2 (Tez local mode, ADR-0012) |
+| `make hive-ddl` | Creates database `adsb` and the 7 external tables from `batch/sql/` (idempotent), then checks each: `check adsb.raw_live_positions /data/raw/live partitions=dt,hour OK` … `hive-ddl: 7 tables OK`; exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §11) |
 | `make beeline` | SQL on HiveServer2 as HDFS user `hadoop`: interactive, `make beeline SQL="show databases"`, or a file piped in (`make beeline < batch/sql/x.sql`) |
 | `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
 | `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
@@ -144,7 +145,13 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
      (`get_current_notificationEventId`) → `metastore.event.db.notification.api.auth=false` (no Kerberos here).
   3. After `docker restart`, HiveServer2 looped on `HiveServer2 running as process 1. Stop it first.`: its pid
      file survived the restart and the new server is pid 1 again → pid file on a tmpfs (`HIVESERVER2_PID_DIR=/run/hive`).
-- `make beeline` prints SLF4J/log4j start-up warnings before the result; they are harmless.
+  4. With `HADOOP_USER_NAME` set, Hive wraps HDFS calls in a proxy login and the NameNode refuses
+     (`User: hadoop is not allowed to impersonate hadoop`, seen on `MSCK REPAIR`). Hive therefore runs as the
+     plain OS user **`hive`**: it reads `/data` (775) and owns `/user/hive` and the scratch root `/tmp/hive`
+     (`make hdfs-init`). If HiveServer2 is unhealthy with `Permission denied: user=hive … /tmp/hive/…`, run
+     `make hdfs-init` again (it re-owns `/tmp/hive`); HiveServer2 recovers on its own within a minute.
+- `make beeline` prints SLF4J/log4j start-up warnings before the result; they are harmless (the image turns on
+  log4j's debug output; it cannot be switched off from outside). `make hive-ddl` filters them.
 
 ## 4. Health checks
 
@@ -211,7 +218,7 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | **Flink job 1 on YARN** (inside nodemanager) | 2.5 GiB of the pool: JobManager 1 GiB + 1 TaskManager 1.5 GiB (2 slots) | JM heap 448 MiB | nodemanager 1.64 GiB in use with the job running (2026-12-16) |
 | **Flink job 2 on YARN** (inside nodemanager) | 1.75 GiB of the pool: JobManager 768 MiB + 1 TaskManager 1 GiB (1 slot, no managed memory) | – | nodemanager 1.51 GiB in use with job 2 alone (job 1 stopped, 2026-12-16) |
 | hive-metastore (batch) | 768 MiB | 512 MB | 260 MiB idle (2026-12-16) |
-| hiveserver2 (batch) | 1.5 GiB | 1 GB (also runs the queries, Tez local) | 403 MiB idle (2026-12-16) |
+| hiveserver2 (batch) | 1.5 GiB | 1 GB (also runs the queries, Tez local) | 403 MiB idle; 1.01 GiB after counting 381 k rows over 6 partitions (2026-12-16) |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
 | hbase-master (realtime) | 512 MiB | 320 MB | 230 MiB, no tables yet (2026-12-16) |
 | hbase-regionserver (realtime) | 1 GiB | 640 MB | 280 MiB, no tables yet (2026-12-16) |

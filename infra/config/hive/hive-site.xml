@@ -45,7 +45,7 @@
   </property>
 
   <!-- The notification-event API is restricted to the metastore's own (proxy) users by default.
-       HiveServer2 calls it at start-up as user "hadoop" and is refused ("User hadoop is not allowed
+       HiveServer2 calls it at start-up and is refused ("User … is not allowed
        to perform this API call"), so it never starts. No Kerberos / impersonation here: open it. -->
   <property>
     <name>metastore.event.db.notification.api.auth</name>
@@ -61,7 +61,7 @@
     <name>hive.server2.webui.port</name>
     <value>10002</value>
   </property>
-  <!-- Queries run as the HiveServer2 user (HDFS user "hadoop", the owner of /data), not as the
+  <!-- Queries run as the HiveServer2 user (HDFS user "hive": reads /data, owns /user/hive), not as the
        connecting user: no Kerberos/impersonation in this single-tenant platform. -->
   <property>
     <name>hive.server2.enable.doAs</name>

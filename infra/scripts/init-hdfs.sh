@@ -37,9 +37,11 @@ DIRS=(
   "/app-logs|1777"              # YARN log aggregation (yarn.nodemanager.remote-app-log-dir)
   "/user|755"
   "/user/hadoop|755"            # home directory of the job user
-  "/user/hive|755"              # Hive defaults (our tables are EXTERNAL under /data)
+  "/user/hive|755"              # Hive's home (owner hive, below); our tables are EXTERNAL under /data
   "/user/hive/warehouse|775"
   "/user/hive/external|775"
+  "/user/hive/install|775"
+  "/tmp/hive|733"               # Hive scratch root (owner hive, below); 733 = Hive's own default
 )
 
 paths=()
@@ -58,6 +60,9 @@ for mode in "${!by_mode[@]}"; do
   # shellcheck disable=SC2086  # word splitting of the path list is intended
   hdfs dfs -chmod "$mode" ${by_mode[$mode]}
 done
+
+# Hive runs as HDFS user `hive` (ADR-0012): it owns its home; /data stays read-only for it.
+hdfs dfs -chown -R hive:supergroup /user/hive /tmp/hive
 
 echo "init-hdfs: ${#paths[@]} directories ready"
 hdfs dfs -ls -d "${paths[@]}"

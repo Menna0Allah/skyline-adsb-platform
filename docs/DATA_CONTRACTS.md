@@ -15,7 +15,7 @@ the event schema, Kafka topics, HDFS/Hive tables, HBase tables and InfluxDB buck
 | 8. Realtime job outputs (InfluxDB points, Kafka sinks) | Phase 3, tasks 3.3 + 3.5 ✅ |
 | 9. HBase tables | Phase 4: tables 4.2 ✅, columns + row writes 4.3 |
 | 10. HDFS archive (Flink job 2 files) | Phase 5, task 5.1 ✅ |
-| Hive tables | Phases 5–6 |
+| 11. Hive tables (database `adsb`) | Phase 5, task 5.3 ✅ (written by Phase 6 jobs except the two raw live tables) |
 
 ---
 
@@ -681,3 +681,32 @@ Times are epoch milliseconds (`int64`), as in the event contract; `dt`/`hour` ar
 | `raw` | string | ✓ | the record value exactly as in Kafka (NULL for a record without a value) |
 
 Job 2 metrics (Flink, summed in `make status-archive`): `archivedValid`, `archivedInvalid_<reason>`.
+
+---
+
+## 11. Hive tables (database `adsb`, task 5.3, ADR-0012)
+
+DDL: `batch/sql/*.sql`, applied by `make hive-ddl` (idempotent `CREATE … IF NOT EXISTS`, then checks each table's
+type and location). All tables are **EXTERNAL**, Parquet (Snappy), `external.table.purge=false`: `DROP TABLE` removes
+only the metadata, never the files. Paths come from `${hivevar:data_root}` (default `/data`).
+
+| Table | Location | Partitions | Written by | Columns |
+|---|---|---|---|---|
+| `raw_live_positions` | `/data/raw/live` | `dt`, `hour` (UTC of `event_ts`) | Flink job 2 (5.1) | §10.1 |
+| `raw_live_invalid` | `/data/raw/live_invalid` | `dt`, `hour` (UTC of Kafka time) | Flink job 2 (5.1) | §10.2 |
+| `raw_official_positions` | `/data/raw/official` | `dt`, `instance` (e.g. `prod-0`) | Spark `ingest_official` (6) | event v1 fields (§3.4 mapping, `event_ts` = original time) + `ingest_ts`; no `schema_version`, `source`, Kafka columns |
+| `clean_positions` | `/data/clean/positions` | `dt` | Spark `clean_positions` (6) | event v1 position fields + `origin` (`official` \| `live`); deduped by `event_id` + near-duplicate rule (ADR-0010), official preferred |
+| `flights` | `/data/curated/flights` | `dt` (UTC of `start_ts`) | Spark `build_flights` (6) | `flight_key` (`hex#start_ts`), `hex`, `callsign`, `registration`, `aircraft_type`, `airline_icao`, `start_ts`, `end_ts`, `duration_s`, `positions`, `max_alt_ft`, `first_/last_lat/lon`, `origin_icao`, `destination_icao`, `is_military`, `had_emergency`; gap rule 20 min as in HBase (ADR-0011) |
+| `daily_kpis` | `/data/curated/daily_kpis` | `dt` | Spark `daily_kpis` (6) | `metric`, `dimension`, `value` (double), `computed_at`: long format = InfluxDB `adsb_daily`/`daily_kpis` (ARCHITECTURE §3.8) |
+| `dq_results` | `/data/quality/results` | `dt` | `batch/quality` (6) | `run_id`, `check_name`, `target_table`, `observed`, `threshold`, `comparator`, `passed`, `severity` (`error` \| `warn`), `details`, `checked_at` |
+
+Types: Parquet `int32` → `INT`, `int64` → `BIGINT`, `double` → `DOUBLE`, `boolean` → `BOOLEAN`, string → `STRING`;
+times stay epoch ms `BIGINT` (convert in SQL: `from_unixtime(event_ts DIV 1000)`). Partition columns are `STRING`
+so `hour='08'` matches the folder name. Columns are matched **by name**, so Phase 6 jobs must write exactly these names.
+Changing a table: `DROP TABLE adsb.<name>` (files stay), edit the SQL, `make hive-ddl`, then re-register partitions.
+
+Partitions are not discovered automatically: a new `dt=/hour=` folder is visible to SQL only after it is registered
+(`MSCK REPAIR TABLE …` or `ALTER TABLE … ADD PARTITION`; task 5.4 / Airflow `adsb_hourly_partitions`).
+
+Duplicate checks on the raw live table: `count(*) = count(DISTINCT kafka_partition, kafka_offset)` (archiver wrote
+each record once); `count(DISTINCT event_id)` is lower when an event reached Kafka twice (kept on purpose).
