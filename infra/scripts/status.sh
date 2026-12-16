@@ -31,6 +31,7 @@ Web UIs (from Windows or WSL):
   HDFS NameNode     http://localhost:9870
   YARN ResourceMgr  http://localhost:8088
   YARN NodeManager  http://localhost:8042
+  InfluxDB          http://localhost:8086   (realtime/batch profiles)
 EOF
 
 [[ "$healthy" -eq "$total" ]]

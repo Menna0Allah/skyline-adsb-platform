@@ -292,6 +292,46 @@ services:
       retries: 10
       start_period: 20s
 
+  # --- Live metrics (Phase 3) -------------------------------------------------
+  # InfluxDB 2.7: hot time series for Grafana (ADR-0005). On the FIRST start (empty volume) the
+  # image's setup mode creates the org, the admin user, the admin token and bucket adsb_live (7 d).
+  # `make influx-setup` then adds adsb_daily and the scoped tokens (infra/scripts/influx-setup.sh).
+  # adsb_daily is written by the nightly Spark job, so the batch profile needs it too.
+  influxdb:
+    image: influxdb:2.7.12
+    profiles: [realtime, batch]
+    hostname: influxdb
+    restart: unless-stopped
+    networks: [adsb]
+    environment:
+      TZ: UTC
+      DOCKER_INFLUXDB_INIT_MODE: setup
+      DOCKER_INFLUXDB_INIT_USERNAME: ${INFLUXDB_ADMIN_USER:?set in .env}
+      DOCKER_INFLUXDB_INIT_PASSWORD: ${INFLUXDB_ADMIN_PASSWORD:?set in .env}
+      DOCKER_INFLUXDB_INIT_ADMIN_TOKEN: ${INFLUXDB_ADMIN_TOKEN:?set in .env}
+      DOCKER_INFLUXDB_INIT_ORG: ${INFLUXDB_ORG:?set in .env}
+      DOCKER_INFLUXDB_INIT_BUCKET: ${INFLUXDB_BUCKET_LIVE:?set in .env}
+      DOCKER_INFLUXDB_INIT_RETENTION: 7d
+      # Small-machine settings: the write cache defaults to 1 GiB; GOMEMLIMIT keeps the Go
+      # runtime under the container limit. No usage statistics are sent to InfluxData.
+      INFLUXD_STORAGE_CACHE_MAX_MEMORY_SIZE: ${INFLUXDB_CACHE_MAX_BYTES:?set in .env}
+      GOMEMLIMIT: ${INFLUXDB_GOMEMLIMIT:?set in .env}
+      INFLUXD_REPORTING_DISABLED: "true"
+      # Read by infra/scripts/influx-setup.sh
+      INFLUXDB_BUCKET_DAILY: ${INFLUXDB_BUCKET_DAILY:?set in .env}
+    volumes:
+      - influxdb-data:/var/lib/influxdb2
+      - influxdb-config:/etc/influxdb2       # influx CLI config (admin token) for `make influx-setup`
+    ports:
+      - "127.0.0.1:8086:8086"   # UI + API
+    mem_limit: ${INFLUXDB_MEM_LIMIT:?set in .env}
+    healthcheck:
+      test: ["CMD", "influx", "ping"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
   # Producers are one-off containers started by make (profile "tools" never auto-starts):
   #   make replay-prepare DATE=…   make replay DATE=… SPEED=…   make poll CALLS=…
   replayer:
@@ -346,3 +386,5 @@ volumes:
   spool:            # NDJSON spool files (producers → Flume)
   flume-data:       # Flume Taildir positions + File channel
   poller-state:     # poller request budget
+  influxdb-data:    # InfluxDB buckets (adsb_live 7 d, adsb_daily kept)
+  influxdb-config:  # influx CLI config inside the container

@@ -24,15 +24,19 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: help env-check build up down status topics hdfs-init smoke-core logs lint-infra \
+.PHONY: help env-check build up down status topics influx-setup hdfs-init smoke-core logs lint-infra \
         submit-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
-        reference-data test test-python test-java lint lint-python lint-java format format-python format-java demo
+        reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
 
 env-check:
 	@test -f .env || { echo "Missing .env. Create it with: cp .env.example .env (then set passwords)" >&2; exit 1; }
+	@# InfluxDB takes its admin password/token from .env on its FIRST start only: refuse placeholders.
+	@if [[ "$(PROFILE)" == realtime || "$(PROFILE)" == batch ]] && \
+	   grep -qE '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=(change-me)?\r?$$' .env; then \
+	  echo "Set INFLUXDB_ADMIN_PASSWORD and INFLUXDB_ADMIN_TOKEN in .env first (token: openssl rand -hex 32)" >&2; exit 1; fi
 
 build: env-check ## Build all custom images (Hadoop, Flume, ingestion)
 	$(COMPOSE) --profile '*' build
@@ -49,6 +53,9 @@ status: env-check ## Print health of every running service
 
 topics: env-check ## Create Kafka topics (idempotent)
 	$(COMPOSE) exec -T kafka bash /opt/adsb/scripts/create-topics.sh
+
+influx-setup: env-check ## InfluxDB: bucket adsb_daily + scoped tokens written into .env (idempotent)
+	@bash infra/scripts/influx-setup.sh
 
 hdfs-init: env-check ## Create the HDFS directory tree (idempotent)
 	$(COMPOSE) exec -T namenode bash /opt/adsb/scripts/init-hdfs.sh
@@ -105,6 +112,14 @@ test-python: ## Python unit tests (in the ingestion dev image)
 
 test-java: ## Java: compile, unit + MiniCluster tests, shaded jars, format check (mvn verify)
 	$(MVN) verify
+
+# Live check of the InfluxDB sink's HTTP client against the running InfluxDB (after make influx-setup).
+test-influx: env-check ## Java: InfluxDB sink client vs the running InfluxDB (writes a few it_check points)
+	@get() { grep -E "^$$1=" .env | tail -1 | cut -d= -f2- | tr -d '\r'; }; \
+	INFLUX_IT_URL=http://localhost:8086 INFLUX_IT_ORG="$$(get INFLUXDB_ORG)" \
+	INFLUX_IT_BUCKET="$$(get INFLUXDB_BUCKET_LIVE)" INFLUX_IT_TOKEN="$$(get INFLUXDB_TOKEN)" \
+	INFLUX_IT_READ_TOKEN="$$(get INFLUXDB_GRAFANA_TOKEN)" \
+	$(MVN) -pl sinks -am test -Dtest=HttpInfluxWriteClientLiveTest -Dsurefire.failIfNoSpecifiedTests=false
 
 lint: lint-python lint-java ## Lint and format-check Python and Java
 
