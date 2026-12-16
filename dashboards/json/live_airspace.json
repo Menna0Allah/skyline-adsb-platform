@@ -1,0 +1,1292 @@
+{
+  "uid": "live-airspace",
+  "title": "Live airspace",
+  "description": "Egypt and the Eastern Mediterranean, live from adsb.lol through Kafka and Flink.",
+  "tags": [
+    "adsb",
+    "live"
+  ],
+  "editable": false,
+  "graphTooltip": 1,
+  "timezone": "Africa/Cairo",
+  "refresh": "10s",
+  "time": {
+    "from": "now-30m",
+    "to": "now"
+  },
+  "timepicker": {
+    "refresh_intervals": [
+      "5s",
+      "10s",
+      "30s",
+      "1m",
+      "5m"
+    ]
+  },
+  "fiscalYearStartMonth": 0,
+  "liveNow": false,
+  "schemaVersion": 41,
+  "version": 1,
+  "links": [],
+  "annotations": {
+    "list": [
+      {
+        "builtIn": 1,
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "hide": true,
+        "iconColor": "rgba(0, 211, 255, 1)",
+        "name": "Annotations & Alerts",
+        "type": "dashboard"
+      },
+      {
+        "name": "Emergency squawks",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb-adsb"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#F2495C",
+        "target": {
+          "refId": "Anno",
+          "query": "from(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alerts\" and r._field == \"message\" and r.severity == \"critical\")\n  |> group()\n  |> map(fn: (r) => ({_time: r._time, text: r.hex + \" · \" + r._value, tags: r.type}))"
+        },
+        "mappings": {
+          "time": {
+            "source": "field",
+            "value": "_time"
+          },
+          "text": {
+            "source": "field",
+            "value": "text"
+          },
+          "tags": {
+            "source": "field",
+            "value": "tags"
+          }
+        }
+      },
+      {
+        "name": "Rapid descents",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb-adsb"
+        },
+        "enable": true,
+        "hide": false,
+        "iconColor": "#FF9830",
+        "target": {
+          "refId": "Anno",
+          "query": "from(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alerts\" and r._field == \"message\" and r.severity == \"warning\")\n  |> group()\n  |> map(fn: (r) => ({_time: r._time, text: r.hex + \" · \" + r._value, tags: r.type}))"
+        },
+        "mappings": {
+          "time": {
+            "source": "field",
+            "value": "_time"
+          },
+          "text": {
+            "source": "field",
+            "value": "text"
+          },
+          "tags": {
+            "source": "field",
+            "value": "tags"
+          }
+        }
+      }
+    ]
+  },
+  "templating": {
+    "list": [
+      {
+        "name": "country",
+        "label": "Country",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb-adsb"
+        },
+        "definition": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"adsb_live\", tag: \"country\", predicate: (r) => r._measurement == \"airspace\", start: -6h)",
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"adsb_live\", tag: \"country\", predicate: (r) => r._measurement == \"airspace\", start: -6h)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "alt_band",
+        "label": "Altitude",
+        "type": "custom",
+        "query": "On ground : ground, Below 10,000 ft : lt_10k, 10,000–25,000 ft : 10k_25k, 25,000–35,000 ft : 25k_35k, Above 35,000 ft : gt_35k, Altitude unknown : unknown",
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      },
+      {
+        "name": "airport",
+        "label": "Airport",
+        "type": "query",
+        "datasource": {
+          "type": "influxdb",
+          "uid": "influxdb-adsb"
+        },
+        "definition": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"adsb_live\", tag: \"airport_icao\", predicate: (r) => r._measurement == \"airport_movements\", start: -24h)",
+        "query": "import \"influxdata/influxdb/schema\"\nschema.tagValues(bucket: \"adsb_live\", tag: \"airport_icao\", predicate: (r) => r._measurement == \"airport_movements\", start: -24h)",
+        "refresh": 2,
+        "includeAll": true,
+        "allValue": ".*",
+        "multi": true,
+        "sort": 1,
+        "current": {
+          "selected": true,
+          "text": [
+            "All"
+          ],
+          "value": [
+            "$__all"
+          ]
+        },
+        "options": []
+      }
+    ]
+  },
+  "panels": [
+    {
+      "id": 1,
+      "type": "stat",
+      "title": "Aircraft now",
+      "description": "Distinct aircraft in the latest 1 min window (slides every 15 s; country and altitude filters apply). Window values appear up to ~75 s after the positions (ADR-0008).",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "from(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"airspace\" and r._field == \"aircraft_count\")\n  |> filter(fn: (r) => r.country =~ /^${country:regex}$/ and r.alt_band =~ /^${alt_band:regex}$/)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> sort(columns: [\"_time\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#5794F2"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#5794F2",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 2,
+      "type": "stat",
+      "title": "Departures · last hour",
+      "description": "Take-offs within 15 km of an airport in the hour before the end of the time range (sparkline: per 5 min). Airport filter applies.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 4,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"adsb_live\")\n  |> range(start: date.sub(d: 1h, from: v.timeRangeStop), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"airport_movements\" and r._field == \"count\" and r.direction == \"departure\")\n  |> filter(fn: (r) => r.airport_icao =~ /^${airport:regex}$/)\n  |> group()\n  |> aggregateWindow(every: 5m, fn: sum, createEmpty: true)\n  |> fill(value: 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#73BF69"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#73BF69",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 3,
+      "type": "stat",
+      "title": "Arrivals · last hour",
+      "description": "Landings within 15 km of an airport in the hour before the end of the time range (sparkline: per 5 min). Airport filter applies.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 8,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"adsb_live\")\n  |> range(start: date.sub(d: 1h, from: v.timeRangeStop), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"airport_movements\" and r._field == \"count\" and r.direction == \"arrival\")\n  |> filter(fn: (r) => r.airport_icao =~ /^${airport:regex}$/)\n  |> group()\n  |> aggregateWindow(every: 5m, fn: sum, createEmpty: true)\n  |> fill(value: 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#B877D9"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#B877D9",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 4,
+      "type": "stat",
+      "title": "Alerts · last 15 min",
+      "description": "All alerts raised in the last 15 minutes: emergency squawks, rapid descents, holding patterns, signal lost over water.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"adsb_live\")\n  |> range(start: date.sub(d: 15m, from: v.timeRangeStop), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alerts\" and r._field == \"value\")\n  |> group()\n  |> aggregateWindow(every: 1m, fn: sum, createEmpty: true)\n  |> fill(value: 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3D3D3D",
+                "value": null
+              },
+              {
+                "color": "#FF9830",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 5,
+      "type": "stat",
+      "title": "Emergency squawks · 30 min",
+      "description": "Squawk 7500 / 7600 / 7700 alerts in the last 30 minutes.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"adsb_live\")\n  |> range(start: date.sub(d: 30m, from: v.timeRangeStop), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alerts\" and r._field == \"value\" and r.severity == \"critical\")\n  |> group()\n  |> aggregateWindow(every: 1m, fn: sum, createEmpty: true)\n  |> fill(value: 0)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#3D3D3D",
+                "value": null
+              },
+              {
+                "color": "#F2495C",
+                "value": 1
+              }
+            ]
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "sum"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "background",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 6,
+      "type": "stat",
+      "title": "Military now",
+      "description": "Aircraft flagged military in the adsb.lol database, in the latest 1 min window.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 20,
+        "y": 0,
+        "w": 4,
+        "h": 4
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "from(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"airspace\" and r._field == \"military\")\n  |> filter(fn: (r) => r.country =~ /^${country:regex}$/ and r.alt_band =~ /^${alt_band:regex}$/)\n  |> group(columns: [\"_time\"])\n  |> sum()\n  |> group()\n  |> sort(columns: [\"_time\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "fixed",
+            "fixedColor": "#A8A85C"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#A8A85C",
+                "value": null
+              }
+            ]
+          },
+          "unit": "none",
+          "decimals": 0,
+          "noValue": "0"
+        },
+        "overrides": []
+      },
+      "options": {
+        "reduceOptions": {
+          "calcs": [
+            "lastNotNull"
+          ],
+          "fields": "",
+          "values": false
+        },
+        "colorMode": "value",
+        "graphMode": "area",
+        "justifyMode": "center",
+        "textMode": "value",
+        "orientation": "auto",
+        "wideLayout": true,
+        "showPercentChange": false
+      }
+    },
+    {
+      "id": 7,
+      "type": "geomap",
+      "title": "Live aircraft",
+      "description": "Latest position of every aircraft seen in the 2 minutes before the end of the time range. Colour = altitude band, arrow = track. Click an aircraft for details.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 4,
+        "w": 16,
+        "h": 15
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "import \"date\"\nfrom(bucket: \"adsb_live\")\n  |> range(start: date.sub(d: 2m, from: v.timeRangeStop), stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"aircraft_position\")\n  |> filter(fn: (r) => r.alt_band =~ /^${alt_band:regex}$/)\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group(columns: [\"hex\"])\n  |> sort(columns: [\"_time\"])\n  |> last(column: \"lat\")\n  |> group()\n  |> rename(columns: {_time: \"last_seen\"})\n  |> keep(columns: [\"hex\", \"callsign\", \"airline\", \"aircraft_type\", \"alt_ft\", \"gs_kt\", \"track_deg\", \"squawk\", \"country\", \"lat\", \"lon\", \"last_seen\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "color": {
+            "mode": "thresholds"
+          },
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              {
+                "color": "#FFCB7D",
+                "value": null
+              },
+              {
+                "color": "#FFF899",
+                "value": 10000
+              },
+              {
+                "color": "#8AB8FF",
+                "value": 25000
+              },
+              {
+                "color": "#DEB6F2",
+                "value": 35000
+              }
+            ]
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "alt_ft"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "lengthft"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "displayName",
+                "value": "Altitude"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "gs_kt"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "velocityknot"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "displayName",
+                "value": "Ground speed"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "track_deg"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "degree"
+              },
+              {
+                "id": "decimals",
+                "value": 0
+              },
+              {
+                "id": "displayName",
+                "value": "Track"
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lat"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "lon"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "none"
+              },
+              {
+                "id": "decimals",
+                "value": 4
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "last_seen"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "dateTimeAsLocal"
+              },
+              {
+                "id": "displayName",
+                "value": "Last seen"
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "view": {
+          "id": "coords",
+          "lat": 31.0,
+          "lon": 31.0,
+          "zoom": 5.2,
+          "allLayers": true
+        },
+        "controls": {
+          "showZoom": true,
+          "mouseWheelZoom": true,
+          "showAttribution": true,
+          "showScale": true,
+          "showMeasure": false,
+          "showDebug": false
+        },
+        "basemap": {
+          "type": "carto",
+          "name": "Basemap",
+          "config": {
+            "theme": "dark",
+            "showLabels": true
+          }
+        },
+        "layers": [
+          {
+            "type": "markers",
+            "name": "Aircraft",
+            "tooltip": true,
+            "location": {
+              "mode": "coords",
+              "latitude": "lat",
+              "longitude": "lon"
+            },
+            "config": {
+              "showLegend": true,
+              "style": {
+                "color": {
+                  "field": "alt_ft",
+                  "fixed": "#FFCB7D"
+                },
+                "opacity": 0.95,
+                "size": {
+                  "fixed": 9,
+                  "min": 4,
+                  "max": 15
+                },
+                "symbol": {
+                  "mode": "fixed",
+                  "fixed": "img/icons/marker/plane.svg"
+                },
+                "symbolAlign": {
+                  "horizontal": "center",
+                  "vertical": "center"
+                },
+                "rotation": {
+                  "field": "track_deg",
+                  "fixed": 0,
+                  "min": -360,
+                  "max": 360,
+                  "mode": "mod"
+                },
+                "textConfig": {
+                  "fontSize": 10,
+                  "offsetX": 0,
+                  "offsetY": -12,
+                  "textAlign": "center",
+                  "textBaseline": "middle"
+                }
+              }
+            }
+          }
+        ],
+        "tooltip": {
+          "mode": "details"
+        }
+      }
+    },
+    {
+      "id": 8,
+      "type": "table",
+      "title": "Alerts",
+      "description": "Alerts in the time range, newest first (max 100). Critical = emergency squawk, warning = rapid descent, info = holding / signal lost.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 16,
+        "y": 4,
+        "w": 8,
+        "h": 15
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "from(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"alerts\")\n  |> filter(fn: (r) => r._field == \"message\" or r._field == \"callsign\" or r._field == \"squawk\" or r._field == \"alt_ft\")\n  |> pivot(rowKey: [\"_time\"], columnKey: [\"_field\"], valueColumn: \"_value\")\n  |> group()\n  |> keep(columns: [\"_time\", \"severity\", \"type\", \"hex\", \"callsign\", \"squawk\", \"alt_ft\", \"message\"])\n  |> sort(columns: [\"_time\"], desc: true)\n  |> limit(n: 100)"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "custom": {
+            "align": "auto",
+            "cellOptions": {
+              "type": "auto"
+            },
+            "filterable": false
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Time"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "time:HH:mm:ss"
+              },
+              {
+                "id": "custom.width",
+                "value": 72
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Severity"
+            },
+            "properties": [
+              {
+                "id": "custom.cellOptions",
+                "value": {
+                  "type": "color-background",
+                  "mode": "basic"
+                }
+              },
+              {
+                "id": "custom.width",
+                "value": 78
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "critical": {
+                        "text": "critical",
+                        "color": "#F2495C",
+                        "index": 0
+                      },
+                      "warning": {
+                        "text": "warning",
+                        "color": "#FF9830",
+                        "index": 1
+                      },
+                      "info": {
+                        "text": "info",
+                        "color": "#8AB8FF",
+                        "index": 2
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Alert"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 190
+              },
+              {
+                "id": "mappings",
+                "value": [
+                  {
+                    "type": "value",
+                    "options": {
+                      "squawk_7700": {
+                        "text": "Squawk 7700 · emergency",
+                        "index": 0
+                      },
+                      "squawk_7600": {
+                        "text": "Squawk 7600 · radio failure",
+                        "index": 1
+                      },
+                      "squawk_7500": {
+                        "text": "Squawk 7500 · hijack",
+                        "index": 2
+                      },
+                      "rapid_descent": {
+                        "text": "Rapid descent",
+                        "index": 3
+                      },
+                      "holding": {
+                        "text": "Holding pattern",
+                        "index": 4
+                      },
+                      "signal_lost": {
+                        "text": "Signal lost over water",
+                        "index": 5
+                      }
+                    }
+                  }
+                ]
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Aircraft"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 70
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Callsign"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 80
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Squawk"
+            },
+            "properties": [
+              {
+                "id": "custom.width",
+                "value": 64
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Altitude"
+            },
+            "properties": [
+              {
+                "id": "unit",
+                "value": "lengthft"
+              },
+              {
+                "id": "custom.width",
+                "value": 82
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "showHeader": true,
+        "cellHeight": "sm",
+        "footer": {
+          "show": false
+        },
+        "sortBy": []
+      },
+      "transformations": [
+        {
+          "id": "organize",
+          "options": {
+            "indexByName": {
+              "_time": 0,
+              "severity": 1,
+              "type": 2,
+              "hex": 3,
+              "callsign": 4,
+              "squawk": 5,
+              "alt_ft": 6,
+              "message": 7
+            },
+            "renameByName": {
+              "_time": "Time",
+              "severity": "Severity",
+              "type": "Alert",
+              "hex": "Aircraft",
+              "callsign": "Callsign",
+              "squawk": "Squawk",
+              "alt_ft": "Altitude",
+              "message": "Details"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "id": 9,
+      "type": "timeseries",
+      "title": "Aircraft by altitude band",
+      "description": "Distinct aircraft per altitude band in each 1 min window (every 15 s), stacked. Country and altitude filters apply.",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 19,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "bandName = (b) => if b == \"ground\" then \"On ground\" else if b == \"lt_10k\" then \"Below 10,000 ft\" else if b == \"10k_25k\" then \"10,000–25,000 ft\" else if b == \"25k_35k\" then \"25,000–35,000 ft\" else if b == \"gt_35k\" then \"Above 35,000 ft\" else if b == \"unknown\" then \"Altitude unknown\" else b\n\nfrom(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"airspace\" and r._field == \"aircraft_count\")\n  |> filter(fn: (r) => r.country =~ /^${country:regex}$/ and r.alt_band =~ /^${alt_band:regex}$/)\n  |> group(columns: [\"alt_band\", \"_time\"])\n  |> sum()\n  |> map(fn: (r) => ({r with _field: bandName(b: r.alt_band)}))\n  |> group(columns: [\"_field\"])\n  |> sort(columns: [\"_time\"])\n  |> keep(columns: [\"_time\", \"_value\", \"_field\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "drawStyle": "line",
+            "lineInterpolation": "smooth",
+            "lineWidth": 1,
+            "fillOpacity": 70,
+            "gradientMode": "none",
+            "showPoints": "never",
+            "stacking": {
+              "mode": "normal",
+              "group": "A"
+            },
+            "axisLabel": "aircraft",
+            "spanNulls": 60000
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "On ground"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#6E6E6E"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Below 10,000 ft"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FFCB7D"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "10,000–25,000 ft"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#FFF899"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "25,000–35,000 ft"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#8AB8FF"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Above 35,000 ft"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#DEB6F2"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Altitude unknown"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#4A4A4A"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "desc"
+        }
+      }
+    },
+    {
+      "id": 10,
+      "type": "barchart",
+      "title": "Arrivals and departures by airport",
+      "description": "Take-offs and landings within 15 km of each airport in the time range (top 10 airports by movements).",
+      "datasource": {
+        "type": "influxdb",
+        "uid": "influxdb-adsb"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 19,
+        "w": 12,
+        "h": 9
+      },
+      "targets": [
+        {
+          "datasource": {
+            "type": "influxdb",
+            "uid": "influxdb-adsb"
+          },
+          "refId": "A",
+          "query": "from(bucket: \"adsb_live\")\n  |> range(start: v.timeRangeStart, stop: v.timeRangeStop)\n  |> filter(fn: (r) => r._measurement == \"airport_movements\" and r._field == \"count\")\n  |> filter(fn: (r) => r.airport_icao =~ /^${airport:regex}$/)\n  |> group(columns: [\"airport_icao\", \"direction\"])\n  |> sum()\n  |> group()\n  |> pivot(rowKey: [\"airport_icao\"], columnKey: [\"direction\"], valueColumn: \"_value\")\n  |> map(fn: (r) => ({\n      Airport: r.airport_icao,\n      Departures: if exists r.departure then r.departure else 0,\n      Arrivals: if exists r.arrival then r.arrival else 0,\n  }))\n  |> map(fn: (r) => ({r with total: r.Departures + r.Arrivals}))\n  |> sort(columns: [\"total\", \"Airport\"], desc: true)\n  |> limit(n: 10)\n  |> keep(columns: [\"Airport\", \"Departures\", \"Arrivals\"])"
+        }
+      ],
+      "fieldConfig": {
+        "defaults": {
+          "unit": "none",
+          "decimals": 0,
+          "min": 0,
+          "custom": {
+            "fillOpacity": 85,
+            "lineWidth": 0
+          }
+        },
+        "overrides": [
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Departures"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#73BF69"
+                }
+              }
+            ]
+          },
+          {
+            "matcher": {
+              "id": "byName",
+              "options": "Arrivals"
+            },
+            "properties": [
+              {
+                "id": "color",
+                "value": {
+                  "mode": "fixed",
+                  "fixedColor": "#B877D9"
+                }
+              }
+            ]
+          }
+        ]
+      },
+      "options": {
+        "orientation": "horizontal",
+        "xField": "Airport",
+        "stacking": "normal",
+        "showValue": "auto",
+        "groupWidth": 0.7,
+        "barWidth": 0.8,
+        "legend": {
+          "displayMode": "list",
+          "placement": "bottom",
+          "showLegend": true
+        },
+        "tooltip": {
+          "mode": "multi",
+          "sort": "none"
+        }
+      }
+    },
+    {
+      "id": 11,
+      "type": "text",
+      "title": "",
+      "description": "",
+      "datasource": null,
+      "gridPos": {
+        "x": 0,
+        "y": 28,
+        "w": 24,
+        "h": 2
+      },
+      "targets": [],
+      "transparent": true,
+      "options": {
+        "mode": "markdown",
+        "content": "<div style=\"text-align:center;opacity:.7\">Data: <a href=\"https://adsb.lol\" target=\"_blank\">adsb.lol</a> (ODbL 1.0) · Times in Africa/Cairo · Live metrics from Flink job 1 (<code>adsb_live</code>, kept 7 days)</div>"
+      }
+    }
+  ]
+}

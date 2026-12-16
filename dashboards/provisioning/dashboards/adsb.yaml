@@ -1,0 +1,14 @@
+# Dashboards are files in dashboards/json/ (mounted at /etc/grafana/dashboards), not edited in the UI:
+# change the JSON, Grafana reloads it within 30 s. UI edits cannot be saved (allowUiUpdates: false).
+apiVersion: 1
+
+providers:
+  - name: adsb
+    orgId: 1
+    folder: ADS-B
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /etc/grafana/dashboards

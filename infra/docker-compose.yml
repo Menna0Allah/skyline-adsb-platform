@@ -332,6 +332,50 @@ services:
       retries: 10
       start_period: 20s
 
+  # Grafana: client-facing dashboards (ARCHITECTURE §3.9). Datasources and dashboards are provisioned
+  # from ../dashboards on every start; the volume keeps only users, preferences and sessions.
+  grafana:
+    image: grafana/grafana:13.4.0
+    profiles: [realtime, batch]
+    hostname: grafana
+    restart: unless-stopped
+    networks: [adsb]
+    depends_on:
+      influxdb:
+        condition: service_healthy
+    environment:
+      TZ: UTC
+      GF_SECURITY_ADMIN_USER: ${GRAFANA_ADMIN_USER:?set in .env}
+      GF_SECURITY_ADMIN_PASSWORD: ${GRAFANA_ADMIN_PASSWORD:?set in .env}   # first start only
+      GF_USERS_ALLOW_SIGN_UP: "false"
+      GF_USERS_DEFAULT_THEME: dark
+      GF_DATE_FORMATS_DEFAULT_TIMEZONE: ${DISPLAY_TZ:?set in .env}
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/live_airspace.json
+      GF_DASHBOARDS_MIN_REFRESH_INTERVAL: 5s
+      # No calls home (usage statistics, update checks, news feed)
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      # Read by dashboards/provisioning/datasources/influxdb.yaml
+      INFLUXDB_URL: ${INFLUXDB_URL:?set in .env}
+      INFLUXDB_ORG: ${INFLUXDB_ORG:?set in .env}
+      INFLUXDB_BUCKET_LIVE: ${INFLUXDB_BUCKET_LIVE:?set in .env}
+      INFLUXDB_GRAFANA_TOKEN: ${INFLUXDB_GRAFANA_TOKEN:?run make influx-setup}
+    volumes:
+      - ../dashboards/provisioning:/etc/grafana/provisioning:ro
+      - ../dashboards/json:/etc/grafana/dashboards:ro
+      - grafana-data:/var/lib/grafana
+    ports:
+      - "127.0.0.1:3000:3000"
+    mem_limit: ${GRAFANA_MEM_LIMIT:?set in .env}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:3000/api/health"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 30s
+
   # Producers are one-off containers started by make (profile "tools" never auto-starts):
   #   make replay-prepare DATE=…   make replay DATE=… SPEED=…   make poll CALLS=…
   replayer:
@@ -426,3 +470,4 @@ volumes:
   poller-state:     # poller request budget
   influxdb-data:    # InfluxDB buckets (adsb_live 7 d, adsb_daily kept)
   influxdb-config:  # influx CLI config inside the container
+  grafana-data:     # Grafana users, preferences, sessions (dashboards come from files)

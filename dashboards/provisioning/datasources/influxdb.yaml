@@ -1,0 +1,20 @@
+# Grafana datasource for the InfluxDB buckets (DATA_CONTRACTS §7), provisioned on every start.
+# ${...} values come from the grafana container environment (compose, from .env). The token is the
+# read-only `adsb-grafana-read` token written by `make influx-setup`; Grafana cannot write.
+apiVersion: 1
+
+datasources:
+  - name: InfluxDB adsb
+    uid: influxdb-adsb        # dashboards refer to this uid
+    type: influxdb
+    access: proxy
+    url: ${INFLUXDB_URL}
+    isDefault: true
+    editable: false
+    jsonData:
+      version: Flux
+      organization: ${INFLUXDB_ORG}
+      defaultBucket: ${INFLUXDB_BUCKET_LIVE}
+      timeInterval: 15s       # finest useful step: the airspace windows slide every 15 s
+    secureJsonData:
+      token: ${INFLUXDB_GRAFANA_TOKEN}

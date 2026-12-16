@@ -32,6 +32,7 @@ Web UIs (from Windows or WSL):
   YARN ResourceMgr  http://localhost:8088
   YARN NodeManager  http://localhost:8042
   InfluxDB          http://localhost:8086   (realtime/batch profiles)
+  Grafana           http://localhost:3000   (realtime/batch profiles; home = Live airspace)
 EOF
 
 [[ "$healthy" -eq "$total" ]]
