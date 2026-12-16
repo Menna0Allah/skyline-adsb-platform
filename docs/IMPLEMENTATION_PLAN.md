@@ -79,7 +79,7 @@ Tasks
 - [x] 3.4 Custom **InfluxDB sink** (batching, retries, metrics) in `streaming/sinks`.
 - [x] 3.5 Kafka sink for `adsb.alerts` (exactly-once) and DLQ sink.
 - [ ] 3.6 Checkpointing: RocksDB, 60 s, exactly-once, HDFS path, retained on cancel. `make submit-realtime` builds and runs the job on YARN (application mode) from a `flink-client` container.
-- [ ] 3.7 InfluxDB 2.7 container + `influx-setup.sh` (org, buckets with retention, tokens into `.env`).
+- [x] 3.7 InfluxDB 2.7 container + `influx-setup.sh` (org, buckets with retention, tokens into `.env`).
 - [ ] 3.8 Grafana container with provisioned InfluxDB datasource and **Live Airspace v1**: stat tiles, geomap, aircraft by altitude band, alerts table.
 - [x] 3.9 Tests: MiniCluster test that feeds fixture events (incl. duplicates, late and invalid ones) and asserts window outputs, DLQ count and alerts.
 
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-15 — 3.7 InfluxDB container + `influx-setup.sh` ✅ (verified on an isolated test project; owner run on the real stack pending)
+- Done: compose service `influxdb` (`influxdb:2.7.12`, profiles realtime + batch, `127.0.0.1:8086`, 768 MiB limit, `GOMEMLIMIT` 600 MiB, write cache 256 MiB, usage reporting off, volumes `influxdb-data` + `influxdb-config`); first start creates org `adsb`, admin user/token and `adsb_live` (7 d) from `.env`. `infra/scripts/influx-setup.sh` + `make influx-setup` (idempotent): `adsb_live` 7 d, creates `adsb_daily` (infinite), finds or creates scoped tokens `adsb-pipelines-write` → `INFLUXDB_TOKEN` (write both) and `adsb-grafana-read` → `INFLUXDB_GRAFANA_TOKEN` (read both), writes them into `.env`, then proves the permissions with a `setup_check` point. `make up` refuses realtime/batch while the InfluxDB admin password/token are `change-me`. `HttpInfluxWriteClientLiveTest` + `make test-influx` (skipped unless `INFLUX_IT_URL` is set). Docs: RUNBOOK §3/§4, DATA_CONTRACTS §7 (buckets, tokens), `.env.example` (`INFLUXDB_ADMIN_TOKEN`, `INFLUXDB_GRAFANA_TOKEN`, memory).
+- Evidence (compose project `adsbtest`, scratch env file, removed afterwards; the `adsb` stack untouched): shellcheck clean, compose valid, `influxdb` healthy; run 1 → `adsb_daily … (created)`, both tokens created, `check: … OK`; run 2 → both `exists, … up to date`; Grafana token blanked in the env file → `exists, written` (same token restored). `influx auth list`: pipeline token `[write:…/buckets/<live> write:…/buckets/<daily>]`, Grafana token `[read:… read:…]`. Memory 77 MiB / 768 MiB. Live client test **5/5**. Offline `mvn verify` → BUILD SUCCESS: common 75, sinks 25 (5 live tests skipped), realtime-job 39.
+- Issues / decisions: (1) `docker compose exec` forwards stdin and swallowed the caller's input; the script's `influx` wrapper now reads `</dev/null`. (2) influxdb-client's query API needs a newer commons-io than Flink's test classpath; the sink only writes, so the live test reads back over plain HTTP instead. (3) The admin token is used only for setup (CLI config inside the container); jobs and Grafana get scoped tokens.
+- Next: owner adds the new `.env` keys and runs `make up PROFILE=realtime`, `make influx-setup`, `make test-influx`; then 3.6 (submit the job to YARN with checkpoints on HDFS).
 
 ### 2026-12-15 — 3.9 MiniCluster job test ✅
 - Done: `PipelineMiniClusterTest` runs the whole `Pipeline` on a Flink MiniCluster (parallelism 2, **Kryo disabled** → every record and state type is a Flink POJO). Input, 30 min old: aircraft A over Egypt (36,000 ft, squawk 7700 from +60 s) with a 1 ms near-duplicate, an exact duplicate and a late 7500 report; B over the sea at −6,000 fpm, then silent, first 3 lines sent twice; C taking off from HECA; 10 invalid records (8 invalid fixtures, a non-JSON line, an event 3 h old). Reference data = the hand-made test files (no download needed). `Pipeline` javadoc now states the input-order requirement.

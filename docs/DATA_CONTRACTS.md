@@ -489,6 +489,21 @@ element into one line-protocol point (`LineProtocol` builder; tags sorted, nulls
 | Metrics | `influxPointsWritten`, `influxPointsDropped`, `influxBatchesWritten`, `influxRetries`, `influxBufferedPoints`, `influxLastWriteMs` + Flink `numRecordsSend`, `numRecordsOutErrors` |
 | Config | `InfluxSinkConfig` (url, org, bucket, token, batch size, flush interval, in-flight, retries, backoff); the token is never printed |
 
+Verified against a real InfluxDB 2.7.12 by `HttpInfluxWriteClientLiveTest` (`make test-influx`): a re-sent batch leaves 3 points as 3, a malformed line returns **400**, a wrong token **401**, the read-only token is refused, an unreachable server gives status 0 (retried).
+
+**Buckets and tokens (task 3.7, `make influx-setup`).** Org `adsb`.
+
+| Bucket | Retention | Written by | Read by |
+|---|---|---|---|
+| `adsb_live` | 7 days | Flink job 1 (§8) | Grafana |
+| `adsb_daily` | infinite | Spark `publish_kpis` (Phase 6) | Grafana |
+
+| Token (description) | `.env` key | Permissions |
+|---|---|---|
+| admin's Token | `INFLUXDB_ADMIN_TOKEN` | operator (all); setup only, never given to jobs or Grafana |
+| `adsb-pipelines-write` | `INFLUXDB_TOKEN` | write `adsb_live`, write `adsb_daily` |
+| `adsb-grafana-read` | `INFLUXDB_GRAFANA_TOKEN` | read `adsb_live`, read `adsb_daily` |
+
 ---
 
 ## 8. Realtime job outputs (Flink job 1 `realtime-metrics`, tasks 3.3 + 3.5)

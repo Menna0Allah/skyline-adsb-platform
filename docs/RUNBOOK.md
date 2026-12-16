@@ -64,12 +64,14 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make logs SERVICE=kafka` | Follow one service's logs (omit `SERVICE` for all) |
 | `make lint-infra` | shellcheck on all scripts + compose file validation |
 | `make down` | Stops and removes **containers** of every profile. Data volumes are kept |
-| `make up PROFILE=realtime` | Core + **Flume** (later also InfluxDB, Grafana, HBase) |
+| `make up PROFILE=realtime` | Core + **Flume** + **InfluxDB** (later also Grafana, HBase). Refuses while `INFLUXDB_ADMIN_PASSWORD`/`INFLUXDB_ADMIN_TOKEN` are `change-me` |
+| `make influx-setup` | After InfluxDB is up (idempotent): keeps `adsb_live` at 7 d, creates `adsb_daily` (infinite), finds or creates the scoped tokens and **writes them into `.env`** (`INFLUXDB_TOKEN` write-only, `INFLUXDB_GRAFANA_TOKEN` read-only), then proves their permissions with a test point (`setup_check`, expires with `adsb_live`) |
 | `make replay-prepare DATE=2026-12-13` | One-off per archive day (~5 min, CPU): builds `data/replay/<date>-prod-0/` from `data/archive/` (ADR-0009) |
 | `make replay DATE=2026-12-13 SPEED=10` | Replays the prepared day into the spool. Options: `SCENARIO=demo` (7700, rapid descent, holding at +2/+5/+8 min), `START=08:00` (UTC time of day), `DURATION=300` (s), `LOOP=1`, `DETACH=1` (background; stop with `make replay-stop`) |
 | `make poll SOURCE_MODE=live CALLS=5` | Live adsb.lol poller (refuses unless `SOURCE_MODE=live`; counts every call against the persisted daily budget). **Ask the owner first** |
 | `make ingest-check` | Spool line count vs Kafka message count + Flume counters; exit 0 if they differ by ≤ 1 % |
 | `make test` / `make lint` / `make format` | Python **and** Java: `test-python` (pytest + coverage in the `adsb/ingestion-dev` image) + `test-java` (`mvn -f streaming/pom.xml -B verify`: unit + MiniCluster tests, shaded jars, spotless check); `lint-*` / `format-*` likewise (ruff + black, spotless). Java uses the WSL JDK 17 + Maven 3.9 |
+| `make test-influx` | Live check of the InfluxDB sink's HTTP client against the running InfluxDB (after `make influx-setup`): write + re-send overwrites, 400 → dropped, 401 / read-only token → fatal, unreachable → retried. Writes a few `it_check` points into `adsb_live` |
 | `make reference-data` | Downloads the enrichment reference data (~16 MB: Natural Earth countries, OurAirports, OpenFlights airlines) into `reference-data/` (git-ignored, idempotent, `FORCE=1` to refresh). See `reference-data/README.md` |
 
 **Profiles.** Core services (HDFS, YARN, ZooKeeper, Kafka, Postgres) have no profile, so they always start.
@@ -77,13 +79,15 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 
 **Data.** Everything lives in Docker named volumes (`adsb_namenode`, `adsb_datanode`, `adsb_nodemanager`,
 `adsb_zookeeper-data`, `adsb_zookeeper-datalog`, `adsb_kafka-data`, `adsb_postgres-data`, and since Phase 2
-`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`) inside Docker's disk
+`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`) inside Docker's disk
 on D:. `make down` keeps them. Deleting them (`docker compose … down -v`) **erases all platform data**:
 ask the owner first (CLAUDE.md §5).
 
 **First start.** The NameNode formats HDFS automatically when its volume is empty, and Postgres runs
 `infra/scripts/postgres-init.sh` once (creates the `metastore` and `airflow` databases and users). Neither happens
-again on later starts.
+again on later starts. InfluxDB's setup mode runs the same way (empty volume only): it creates org
+`adsb`, the admin user, the admin token and bucket `adsb_live` from `.env`. Changing those values in `.env` later
+does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) is safe to re-run.
 
 **Phase 2 prerequisites (once).**
 - Flume tarball for the image build (87 MB; slow connection, so it is downloaded by hand, not in the build):
@@ -94,6 +98,9 @@ again on later starts.
 **Phase 3 prerequisites (once).**
 - Maven dependencies: the first `make test-java` downloads ~300–400 MB into `~/.m2` (WSL); later builds can run offline (`mvn -o`).
 - `make reference-data` (~16 MB). Without it the job cannot enrich; `RealReferenceDataTest` is skipped.
+- InfluxDB: set `INFLUXDB_ADMIN_PASSWORD` (≥ 8 characters) and `INFLUXDB_ADMIN_TOKEN` (`openssl rand -hex 32`) in
+  `.env`, then `make up PROFILE=realtime` and `make influx-setup`. Lost the scoped tokens from `.env`? Re-run
+  `make influx-setup`: it writes the same tokens back.
 
 ## 4. Health checks
 
@@ -104,6 +111,7 @@ again on later starts.
 | HDFS DataNode | http://localhost:9864 |
 | YARN ResourceManager (Flink/Spark apps) | http://localhost:8088 |
 | YARN NodeManager | http://localhost:8042 |
+| InfluxDB (UI + API; log in as `INFLUXDB_ADMIN_USER`) | http://localhost:8086 |
 | Kafka (host tools) | `localhost:29092` |
 | Postgres (host tools) | `localhost:15432` |
 
@@ -115,6 +123,7 @@ $C exec namenode hdfs dfs -ls -R /data            # data lake zones
 $C exec resourcemanager yarn node -list           # 1 node, RUNNING
 $C exec kafka /opt/kafka/bin/kafka-topics.sh --bootstrap-server localhost:9092 --describe
 $C exec postgres psql -U postgres -l              # metastore + airflow databases
+$C exec influxdb influx bucket list               # adsb_live 168h, adsb_daily infinite
 ```
 
 How each container decides it is "healthy" (compose healthchecks):
@@ -127,6 +136,7 @@ How each container decides it is "healthy" (compose healthchecks):
 | zookeeper | four-letter command `ruok` answers `imok` |
 | kafka | `kafka-broker-api-versions.sh` connects |
 | postgres | `pg_isready` |
+| influxdb | `influx ping` (HTTP `/health`) |
 
 ### 4.3 Memory budget (16 GB)
 Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 2026-12-15, right after
@@ -145,6 +155,7 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | flume (realtime + batch) | 384 MiB | 192 MB | 152 MiB after a ×10 replay |
 | replayer / poller (one-off) | 256 MiB | – | small (streams hour files) |
 | replay-prepare (one-off) | 3 GiB | – | ≈ 300 MiB with 6 workers (2026-12-13) |
+| influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
 
 How to read it:
 - **Daemons:** ≈ 5.1 GiB of limits. **YARN job pool:** 6 GiB (`YARN_NM_MEMORY_MB=6144`), used only while
