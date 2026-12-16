@@ -355,6 +355,12 @@ again into new files; the half-written file of the dead run stays hidden and is 
 - Empty panels in a browser tab that is in the background are normal: Grafana draws only visible panels.
 - "Aircraft now", "Military now" and the altitude-band chart come from 1 min windows and lag the map by up to
   ~75 s (ADR-0008); the map, alerts and movements do not wait for windows.
+- **Trends** (`/d/trends`, task 6.6): daily KPIs from `adsb_daily` / `daily_kpis`, one point per UTC day at
+  00:00 UTC (shown 02:00 Cairo). Filled by `publish_kpis` in the nightly DAG; a day appears after its run. Stat
+  tiles show the latest day in the range; top lists and busiest airports are sums over the range. Empty
+  dashboard = no published day in the range (widen it, or `make spark-submit JOB=batch/jobs/publish_kpis.py
+  ARGS="--dt …"`). `make test-dashboards` checks both JSON files (and that Trends asks only for metrics
+  `daily_kpis` writes).
 
 ## 7. Nightly batch (Airflow, task 6.4)
 
@@ -365,6 +371,7 @@ DAGs start **paused** (`AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION`). `adsb_dail
 | Setting (`.env`) | Default | Meaning |
 |---|---|---|
 | `ADSB_ARCHIVE_DOWNLOAD` | `off` | `off`: wait for files you put in `data/archive/<day>-<instance>/`. `on`: download from GitHub (~3.2 GB per day and instance; resumable `.part` files) — also set `ARCHIVE_MOUNT_MODE=rw` and recreate the Airflow containers |
+| `ADSB_NIGHTLY` | `on` | `off`: the scheduled 03:00 runs (and catchup runs) skip everything at their first task, `scheduled_run_enabled`; backfill and manual runs work as usual |
 | `ADSB_ARCHIVE_KEEP` | `off` | `off`: `cleanup_archive` deletes a release the DAG downloaded once its ingest succeeded (only folders with the `.downloaded` marker; days you put there by hand are kept). `on`: keep the tars |
 | `ADSB_DOWNLOAD_MAX_KB_S` | `0` | average download speed cap in KB/s (0 = none); e.g. `150` leaves part of a ~250 KB/s line free. The download refuses to start when less than 2 GB would stay free on disk |
 | `ADSB_OFFICIAL_INSTANCES` | `prod-0` | comma list (`prod-0,staging-0,mlatonly-0`); each adds an ingest task and its download |
@@ -380,10 +387,14 @@ executor in the DAG so it fits next to Flink job 2 in the 6 GB YARN pool.
 **Backfill (task 6.5).** Downloads are big (~3.3 GB per day, ≈ 3.7 h at 0.25 MB/s): ask before starting one.
 1. `.env`: `ADSB_ARCHIVE_DOWNLOAD=on`, `ARCHIVE_MOUNT_MODE=rw`, `ADSB_DAILY_START=<first day>`, optionally
    `ADSB_DOWNLOAD_MAX_KB_S`; then `make up PROFILE=batch` (recreates the Airflow containers).
-2. `make backfill FROM=2026-12-13 TO=2026-12-15 DRY=1` lists the runs, without `DRY=1` creates them. Runs go one
+2. `make backfill FROM=2026-12-13 TO=2026-12-15 DRY=1` lists the runs, without `DRY=1` creates them. **Queued
+   runs, backfill ones included, start only while the DAG is unpaused** (Airflow 3.4.1 scheduler): unpause it
+   with `make airflow CMD="dags unpause adsb_daily"`, and set `ADSB_NIGHTLY=off` first if the nightly schedule
+   must not run meanwhile. Runs go one
    at a time, oldest first; each downloads its day, ingests it, deletes the tars and builds everything else.
    Follow them in the UI (http://localhost:8081, filter run type *backfill*) or with
-   `make airflow CMD="backfill list --dag-id adsb_daily"`.
+   `make airflow CMD="dags list-runs adsb_daily"` (Airflow 3.4.1's `backfill` CLI has only `create`); one run's
+   tasks: `make airflow CMD="tasks states-for-dag-run adsb_daily backfill__2026-12-14T03:00:00+00:00"`.
 3. A day whose download broke resumes from its `.part` files on the task's retry. Days already in HDFS are
    recomputed (idempotent). The 8 h deadline alert is not sent for backfill runs (they are all queued at once).
 4. Afterwards set `ADSB_ARCHIVE_DOWNLOAD=off` and `ARCHIVE_MOUNT_MODE=ro` again.

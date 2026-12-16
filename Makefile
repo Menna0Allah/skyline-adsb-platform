@@ -29,7 +29,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: dq test-dags backfill help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: dq test-dags backfill test-dashboards help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -214,6 +214,10 @@ reference-data: ## Download enrichment reference data (~16 MB, idempotent; FORCE
 	@bash reference-data/download.sh
 
 test: test-python test-batch test-dags test-java ## Run all unit tests (Python, PySpark, DAGs, Java)
+
+test-dashboards: ## Grafana dashboard JSON checks (also part of test-python)
+	$(PY_DEV_BUILD)
+	$(PY_DEV_RUN) pytest -q tests/unit/dashboards
 
 test-python: ## Python unit tests (in the ingestion dev image)
 	$(PY_DEV_BUILD)
