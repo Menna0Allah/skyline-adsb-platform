@@ -379,7 +379,7 @@ timestamp = `event_ts`.
 | `type` | `severity` | Fires when (ARCHITECTURE §3.3 step 7) |
 |---|---|---|
 | `squawk_7500` / `squawk_7600` / `squawk_7700` | critical | squawk becomes an emergency code; once per episode (again only after another code was seen, or a different emergency code) |
-| `rapid_descent` | warning | `baro_rate_fpm < −5,000` on **2 consecutive** reports (airborne); once, until a report with rate ≥ −5,000 or on the ground resets it (reports without a rate do not break the streak) |
+| `rapid_descent` | warning | `baro_rate_fpm < −5,000` on **2 consecutive** reports (airborne); then **no new one for 10 min** per aircraft, so jumpy real altitudes cannot flood the table. A report with rate ≥ −5,000 or on the ground resets the streak; reports without a rate do not break it |
 | `holding` | info | ≥ **360°** of turning in one direction (signed sum of track changes) within **6 min**, in one altitude band, `gs ≥ 60 kt`; reports > 60 s apart restart the count; then a **10 min** cooldown |
 | `signal_lost` | info | no report for **5 min** (event-time timer) while the last report was airborne, `alt > 10,000 ft` and over water; `event_ts` = the time the timer fired |
 

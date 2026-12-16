@@ -72,6 +72,9 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make ingest-check` | Spool line count vs Kafka message count + Flume counters; exit 0 if they differ by ≤ 1 % |
 | `make test` / `make lint` / `make format` | Python **and** Java: `test-python` (pytest + coverage in the `adsb/ingestion-dev` image) + `test-java` (`mvn -f streaming/pom.xml -B verify`: unit + MiniCluster tests, shaded jars, spotless check); `lint-*` / `format-*` likewise (ruff + black, spotless). Java uses the WSL JDK 17 + Maven 3.9 |
 | `make test-influx` | Live check of the InfluxDB sink's HTTP client against the running InfluxDB (after `make influx-setup`): write + re-send overwrites, 400 → dropped, 401 / read-only token → fatal, unreachable → retried. Writes a few `it_check` points into `adsb_live` |
+| `make submit-realtime` | Builds the job jar (WSL Maven) and submits **Flink job 1** to YARN in application mode from the one-off `flink-client` container (`adsb/flink-client:2.2.2`, built on first use). Ships `reference-data/` and `infra/config/flink/config.yaml`; waits until the job is RUNNING (≈ 30 s) and prints the Flink UI link. Refuses if the job is already on YARN. `FROM=<savepoint or chk-N path>` restores state |
+| `make status-realtime` | YARN state, Flink job state, checkpoint counts and the latest checkpoint (duration, size, HDFS path). Exit 1 if not running |
+| `make stop-realtime` | Stops job 1 with a **savepoint** in `/flink/savepoints/` and prints the `make submit-realtime FROM=…` line to resume. Use this (not `yarn application -kill`) for upgrades |
 | `make reference-data` | Downloads the enrichment reference data (~16 MB: Natural Earth countries, OurAirports, OpenFlights airlines) into `reference-data/` (git-ignored, idempotent, `FORCE=1` to refresh). See `reference-data/README.md` |
 
 **Profiles.** Core services (HDFS, YARN, ZooKeeper, Kafka, Postgres) have no profile, so they always start.
@@ -98,6 +101,7 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 **Phase 3 prerequisites (once).**
 - Maven dependencies: the first `make test-java` downloads ~300–400 MB into `~/.m2` (WSL); later builds can run offline (`mvn -o`).
 - `make reference-data` (~16 MB). Without it the job cannot enrich; `RealReferenceDataTest` is skipped.
+- `make up PROFILE=realtime` + `make topics` + `make influx-setup` + `make reference-data` before `make submit-realtime`.
 - InfluxDB: set `INFLUXDB_ADMIN_PASSWORD` (≥ 8 characters) and `INFLUXDB_ADMIN_TOKEN` (`openssl rand -hex 32`) in
   `.env`, then `make up PROFILE=realtime` and `make influx-setup`. Lost the scoped tokens from `.env`? Re-run
   `make influx-setup`: it writes the same tokens back.
@@ -155,11 +159,13 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | flume (realtime + batch) | 384 MiB | 192 MB | 152 MiB after a ×10 replay |
 | replayer / poller (one-off) | 256 MiB | – | small (streams hour files) |
 | replay-prepare (one-off) | 3 GiB | – | ≈ 300 MiB with 6 workers (2026-12-13) |
+| flink-client (one-off submit) | 1 GiB | – | only while `make submit-/stop-/status-realtime` runs |
+| **Flink job 1 on YARN** (inside nodemanager) | 2.5 GiB of the pool: JobManager 1 GiB + 1 TaskManager 1.5 GiB (2 slots) | JM heap 448 MiB | nodemanager 1.64 GiB in use with the job running (2026-12-16) |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
 
 How to read it:
 - **Daemons:** ≈ 5.1 GiB of limits. **YARN job pool:** 6 GiB (`YARN_NM_MEMORY_MB=6144`), used only while
-  Flink/Spark jobs run (planned: Flink job 1 ≈ 2.3 GB, Flink job 2 ≈ 1.8 GB, one Spark job ≈ 1.9 GB).
+  Flink/Spark jobs run (Flink job 1 = 2.5 GB measured config; planned: Flink job 2 ≈ 1.8 GB, one Spark job ≈ 1.9 GB).
 - Worst case for core with all jobs running ≈ 11 GiB, leaving ≈ 4.5 GiB of the 15.6 GiB Docker VM for the
   realtime/batch/monitoring services (InfluxDB, Grafana, Flume, HBase, Hive, Airflow, Prometheus).
   That is tight: each later phase re-checks this table, and Airflow + Hive are expected to run only for
@@ -180,3 +186,23 @@ The full set is written in Phase 8 (see `docs/ARCHITECTURE.md` §5). Drills alre
 Result: `Spool: 31483 lines` · `Kafka: 31483 messages` · `Difference: 0 (0.000 %)`; consumer shows records keyed
 by hex. Why it holds: Taildir resumes from its position file, the File channel keeps accepted events on disk,
 and the idempotent Kafka producer avoids duplicates on retries.
+
+### 5.2 Flink job 1: stop/resume with a savepoint, and a crash (Phase 3, 2026-12-16)
+
+Run with job 1 on YARN after a ×10 demo replay (state: dedupe ids, per-aircraft alert state, windows).
+
+| Drill | Commands | Result |
+|---|---|---|
+| Planned stop + resume | `make stop-realtime` → `make submit-realtime FROM=<savepoint path>` | `Savepoint completed. Path: hdfs://namenode:8020/flink/savepoints/savepoint-c028cf-…`; new app RUNNING, JobManager log `Restoring job … from Savepoint 13` |
+| Crash (whole application killed) | `yarn application -kill <app>` (in `resourcemanager`), then `make submit-realtime FROM=hdfs://namenode:8020/flink/checkpoints/<job-id>/chk-<n>` (newest `chk-*`: `hdfs dfs -ls -t /flink/checkpoints/<job-id>`) | Checkpoint `chk-15` was **retained** after the kill (`RETAIN_ON_CANCELLATION`); new app RUNNING, `Restoring job … from Savepoint 15`, checkpoints continue at `chk-16` |
+| Upgrade with a state change | Code change (`AircraftState` field replaced), `make stop-realtime`, `make submit-realtime FROM=<savepoint>` | Restored (Flink POJO schema evolution); alerts correct afterwards |
+
+Notes:
+- After a crash, restart **from the newest retained checkpoint**, not from nothing: without `FROM`, the job
+  resumes from the Kafka offsets committed by its last checkpoint but with empty state (dedupe ids, alert state).
+- A TaskManager failure inside a running application needs nothing: Flink restarts the tasks from the last
+  checkpoint (`restart-strategy.type: exponential-delay`), and YARN restarts a failed JobManager once
+  (`yarn.application-attempts: 2`; without HA that restart starts with empty state, as above).
+- Logs of a finished application: `docker compose … exec resourcemanager yarn logs -applicationId <app>`
+  (aggregated to `/app-logs`); of a running one: the Flink UI (`http://localhost:8088/proxy/<app>/`).
+
