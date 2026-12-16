@@ -26,7 +26,7 @@ define todo
 endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init smoke-core logs lint-infra \
-        submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
+        submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -111,6 +111,13 @@ replay-stop: env-check ## Stop a detached replay (graceful: flushes the spool)
 poll: env-check ## Live API poller, refuses unless SOURCE_MODE=live: make poll SOURCE_MODE=live CALLS=5
 	$(COMPOSE) run --rm --build $(if $(SOURCE_MODE),-e SOURCE_MODE=$(SOURCE_MODE)) poller \
 	  ingestion.poller $(if $(CALLS),--max-calls $(CALLS))
+
+inject-fixtures: env-check ## Phase 3 acceptance: spool the invalid fixtures (-> DLQ) + 1 event x3 (dedupe)
+	$(COMPOSE) run --rm --build -v "$(CURDIR)/tests/fixtures/events:/fixtures:ro" replayer \
+	  ingestion.replayer inject --fixtures /fixtures
+
+dedupe-check: env-check ## Flux: map positions of the injected duplicate (hex 017ff9) in the last 5 min; expect 1
+	$(COMPOSE) exec -T influxdb influx query 'from(bucket: "adsb_live") |> range(start: -5m) |> filter(fn: (r) => r._measurement == "aircraft_position" and r.hex == "017ff9" and r._field == "lat") |> count()'
 
 ingest-check: env-check ## Compare spool line count with Kafka messages in adsb.positions.raw
 	@bash infra/scripts/ingest-check.sh

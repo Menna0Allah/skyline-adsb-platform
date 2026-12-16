@@ -1,20 +1,20 @@
-"""Replayer entry point: ``python -m ingestion.replayer {prepare|run} [options]``."""
+"""Replayer entry point: ``python -m ingestion.replayer {prepare|run|inject} [options]``."""
 
 from __future__ import annotations
 
 import sys
 
-from ingestion.replayer import prepare, replay
+from ingestion.replayer import inject, prepare, replay
 
-USAGE = "usage: python -m ingestion.replayer {prepare|run} [--help]"
+USAGE = "usage: python -m ingestion.replayer {prepare|run|inject} [--help]"
 
 
 def main(argv: list[str]) -> int:
-    if not argv or argv[0] not in {"prepare", "run"}:
+    commands = {"prepare": prepare.main, "run": replay.main, "inject": inject.main}
+    if not argv or argv[0] not in commands:
         print(USAGE, file=sys.stderr)
         return 2
-    command, rest = argv[0], argv[1:]
-    return prepare.main(rest) if command == "prepare" else replay.main(rest)
+    return commands[argv[0]](argv[1:])
 
 
 if __name__ == "__main__":

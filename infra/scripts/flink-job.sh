@@ -3,7 +3,7 @@
 # Runs INSIDE the flink-client container (infra/docker/flink-client):
 #   make submit-realtime [FROM=<savepoint/checkpoint path>]   build + submit Flink job 1
 #   make stop-realtime                                       stop with a savepoint
-#   make status-realtime                                     YARN state, job state, checkpoints
+#   make status-realtime                                     YARN state, job state, checkpoints, counters
 #
 #   flink-job.sh submit|stop|status realtime
 #
@@ -155,6 +155,24 @@ status() {
   else
     echo "latest       none yet (the first checkpoint completes ~60 s after the start)"
   fi
+  counters "$id" "$jid" "$overview"
+}
+
+# Job counters since the job (re)started, summed over all subtasks: valid events, DLQ by
+# reason, duplicates dropped, alerts. Ids look like "dedupe.dedupeDroppedId".
+COUNTERS='eventsValid|dlq_[a-z_]+|dedupeDroppedId|dedupeDroppedNear|alertsRaised'
+counters() {
+  local id=$1 jid=$2 vid ids
+  echo "counters (since the job started):"
+  grep -o '"vertices":\[.*' <<<"$3" | grep -o '"id":"[0-9a-f]\{32\}"' | cut -d'"' -f4 | sort -u |
+  while read -r vid; do
+    ids=$(rest "$id" "jobs/$jid/vertices/$vid/subtasks/metrics" |
+      grep -oE "\"id\":\"[a-z0-9_-]+\.($COUNTERS)\"" | cut -d'"' -f4 | paste -sd, -) || continue
+    [[ -n "$ids" ]] || continue
+    rest "$id" "jobs/$jid/vertices/$vid/subtasks/metrics?get=$ids&agg=sum" | tr '}' '\n' |
+      sed -nE 's/.*"id":"([^"]*)".*"sum":([0-9.Ee+-]+).*/\1 \2/p' |
+      awk '{ printf "  %-40s %d\n", $1, $2 }'
+  done
 }
 
 case "$action" in
