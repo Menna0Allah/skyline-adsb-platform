@@ -57,6 +57,58 @@ x-hive: &hive
     - ./config/hadoop/core-site.xml:/opt/hive/conf/core-site.xml:ro
     - ./config/hadoop/hdfs-site.xml:/opt/hive/conf/hdfs-site.xml:ro
 
+# Settings shared by the Airflow services (one image, three roles; task 6.1, ADR-0013).
+# LocalExecutor: tasks run as subprocesses of the scheduler. No triggerer: no deferrable operators are used.
+x-airflow: &airflow
+  image: adsb/airflow:3.4.1
+  build:
+    context: ./docker/airflow
+  profiles: [batch]
+  restart: unless-stopped
+  networks: [adsb]
+  environment: &airflow-env
+    TZ: UTC
+    # HDFS/YARN identity of the Spark jobs (owner of /data, /user/hadoop), as for the Flink jobs
+    HADOOP_USER_NAME: hadoop
+    # yarn-site.xml placeholders, rendered by infra/scripts/client-entrypoint.sh
+    YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
+    YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
+    YARN_MAX_ALLOCATION_MB: ${YARN_MAX_ALLOCATION_MB:?set in .env}
+    AIRFLOW__CORE__EXECUTOR: LocalExecutor
+    AIRFLOW__CORE__PARALLELISM: "4"
+    AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+    # New DAGs start paused: nothing (no download, no backfill) runs until it is switched on.
+    AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION: "True"
+    AIRFLOW__CORE__DEFAULT_TIMEZONE: utc
+    AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${AIRFLOW_DB_USER:?set in .env}:${AIRFLOW_DB_PASSWORD:?set in .env}@postgres:5432/${AIRFLOW_DB:?set in .env}
+    # Tasks report their state to the api-server (Airflow 3 Task Execution API), signed with this secret.
+    AIRFLOW__CORE__EXECUTION_API_SERVER_URL: http://airflow-apiserver:8080/execution/
+    AIRFLOW__API_AUTH__JWT_SECRET: ${AIRFLOW_JWT_SECRET:?set in .env}
+    AIRFLOW__API__SECRET_KEY: ${AIRFLOW_SECRET_KEY:?set in .env}
+    AIRFLOW__API__WORKERS: "1"
+    # UI login: user admin, password AIRFLOW_ADMIN_PASSWORD (written by infra/docker/airflow/entrypoint.sh)
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+    AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/simple_auth_manager_passwords.json
+    AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:?set in .env}
+    AIRFLOW__SCHEDULER__ENABLE_HEALTH_CHECK: "True"
+    # Connections from the environment (never stored in the Airflow database)
+    # yarn_resourcemanager_webapp_address: Airflow polls the ResourceManager REST API for the job state
+    # (SparkSubmitOperator yarn_track_via_rm_api=True, dags/adsb_lib/spark.py).
+    AIRFLOW_CONN_SPARK_DEFAULT: '{"conn_type": "spark", "host": "yarn", "extra": {"deploy-mode": "cluster", "queue": "default", "yarn_resourcemanager_webapp_address": "http://resourcemanager:8088"}}'
+    AIRFLOW_CONN_HIVESERVER2_DEFAULT: '{"conn_type": "hiveserver2", "host": "hiveserver2", "port": 10000, "login": "airflow", "schema": "default", "extra": {"auth_mechanism": "NONE"}}'
+    # Failure callbacks (task 6.4); an empty URL means "no Slack", the callback then only logs.
+    AIRFLOW_CONN_SLACK_DEFAULT: '{"conn_type": "slackwebhook", "password": "${SLACK_WEBHOOK_URL:-}"}'
+  volumes:
+    - ../dags:/opt/airflow/dags:ro
+    - ../batch:/opt/adsb/batch:ro                                # Spark jobs, submitted by the DAGs
+    - ./config/hadoop:/opt/adsb/conf/hadoop:ro                   # rendered into HADOOP_CONF_DIR
+    - ./config/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+    - *adsb-scripts
+    - airflow-logs:/opt/airflow/logs                             # task logs: written by the scheduler, read by the UI
+  depends_on: &airflow-depends
+    postgres:
+      condition: service_healthy
+
 # Settings shared by the Python producers (replayer, replay-prepare, poller): one image.
 x-ingest: &ingest
   image: adsb/ingestion:0.1
@@ -546,6 +598,61 @@ services:
       retries: 12
       start_period: 60s
 
+  # --- Airflow (Phase 6, task 6.1, ADR-0013) -------------------------------------
+  # Orchestrates the batch pipeline only (never streaming jobs). UI http://localhost:8081 (user admin).
+  airflow-apiserver:
+    <<: *airflow
+    hostname: airflow-apiserver
+    command: ["api-server"]
+    environment:
+      <<: *airflow-env
+      # Official entrypoint: run `airflow db migrate` (idempotent) before starting. Only this service
+      # does it; the scheduler and dag-processor wait until it is healthy.
+      _AIRFLOW_DB_MIGRATE: "true"
+    ports:
+      - "127.0.0.1:${AIRFLOW_HOST_PORT:-8081}:8080"   # UI + REST API (8080 on the host is HBase REST)
+    mem_limit: ${AIRFLOW_APISERVER_MEM_LIMIT:-768m}
+    depends_on: *airflow-depends
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8080/api/v2/monitor/health > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
+  airflow-scheduler:
+    <<: *airflow
+    hostname: airflow-scheduler
+    command: ["scheduler"]
+    # Scheduler + the task subprocesses (LocalExecutor) + the spark-submit JVMs they start.
+    mem_limit: ${AIRFLOW_SCHEDULER_MEM_LIMIT:-1280m}
+    depends_on:
+      <<: *airflow-depends
+      airflow-apiserver:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf http://localhost:8974/health > /dev/null"]
+      interval: 15s
+      timeout: 10s
+      retries: 12
+      start_period: 60s
+
+  airflow-dag-processor:
+    <<: *airflow
+    hostname: airflow-dag-processor
+    command: ["dag-processor"]
+    mem_limit: ${AIRFLOW_DAG_PROCESSOR_MEM_LIMIT:-640m}
+    depends_on:
+      <<: *airflow-depends
+      airflow-apiserver:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "airflow jobs check --job-type DagProcessorJob --hostname \"$${HOSTNAME}\""]
+      interval: 30s
+      timeout: 30s
+      retries: 6
+      start_period: 60s
+
   # Producers are one-off containers started by make (profile "tools" never auto-starts):
   #   make replay-prepare DATE=…   make replay DATE=… SPEED=…   make poll CALLS=…
   replayer:
@@ -631,6 +738,30 @@ services:
       - ../reference-data:/opt/adsb/reference-data:ro           # shipped to the job (make reference-data)
     mem_limit: ${FLINK_CLIENT_MEM_LIMIT:?set in .env}
 
+  # --- Spark job client (Phase 6, task 6.1, ADR-0013) ----------------------------
+  # One-off container for manual Spark runs on YARN (Airflow submits the nightly jobs itself):
+  #   make spark-init   make spark-pi   make spark-smoke   make spark-submit JOB=… ARGS=…
+  spark-client:
+    image: adsb/spark-client:4.3.0
+    build:
+      context: ./docker/spark-client
+    profiles: [tools]
+    networks: [adsb]
+    entrypoint: ["bash", "/opt/adsb/scripts/client-entrypoint.sh"]
+    command: ["bash"]
+    environment:
+      TZ: UTC
+      HADOOP_USER_NAME: hadoop
+      YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
+      YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
+      YARN_MAX_ALLOCATION_MB: ${YARN_MAX_ALLOCATION_MB:?set in .env}
+    volumes:
+      - ./config/hadoop:/opt/adsb/conf/hadoop:ro
+      - ./config/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
+      - *adsb-scripts
+      - ../batch:/opt/adsb/batch:ro
+    mem_limit: ${SPARK_CLIENT_MEM_LIMIT:-1g}
+
 networks:
   adsb:
     name: ${COMPOSE_PROJECT_NAME:-adsb}-net
@@ -648,6 +779,7 @@ volumes:
   spool:            # NDJSON spool files (producers → Flume)
   flume-data:       # Flume Taildir positions + File channel
   poller-state:     # poller request budget
+  airflow-logs:     # Airflow task logs
   influxdb-data:    # InfluxDB buckets (adsb_live 7 d, adsb_daily kept)
   influxdb-config:  # influx CLI config inside the container
   grafana-data:     # Grafana users, preferences, sessions (dashboards come from files)

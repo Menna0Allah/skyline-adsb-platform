@@ -32,6 +32,9 @@ DIRS=(
   "/flink/savepoints|775"
   # HBase root directory (Phase 4)
   "/hbase|755"
+  # Spark jars archive (spark.yarn.archive, make spark-init; ADR-0013)
+  "/spark|775"
+  "/spark/jars|775"
   # System directories
   "/tmp|1777"                   # MapReduce/Flink/Spark staging
   "/app-logs|1777"              # YARN log aggregation (yarn.nodemanager.remote-app-log-dir)

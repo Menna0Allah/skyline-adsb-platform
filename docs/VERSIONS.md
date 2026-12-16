@@ -52,6 +52,7 @@ How versions were verified
 | `json-schema-validator` (networknt) | 1.5.9 | common (validates events against the canonical schema, draft 2020-12) | [Maven](https://repo1.maven.org/maven2/com/networknt/json-schema-validator/maven-metadata.xml). 2.x/3.x exist with a new API; 1.5 is the mature line |
 | `jts-core` | 1.20.0 | common (country point-in-polygon) | [Maven](https://repo1.maven.org/maven2/org/locationtech/jts/jts-core/maven-metadata.xml) |
 | Python (containers) | **3.12** | poller, replayer, Airflow, PySpark | Airflow image tag; PySpark needs ≥ 3.11 |
+| Python for PySpark on YARN | **3.12.16** (`python-build-standalone` release `20261215`, `x86_64-unknown-linux-gnu-install_only_stripped`, 31 MB) | `adsb/hadoop` at `/opt/python-3.12`: Spark driver (cluster mode) + executors (ADR-0013) | [Release](https://github.com/astral-sh/python-build-standalone/releases/tag/20261215). Downloaded by hand into `infra/docker/hadoop/dist/`; SHA-256 from the release's `SHA256SUMS` checked in the build. Needed because the Spark and Hadoop images ship Python **3.10.12** (Ubuntu 22.04), below PySpark 4.3's minimum. Verified 2026-12-16 |
 | Python base image | `python:3.12.16-slim-bookworm` | `infra/docker/ingestion` (runtime + dev targets) | [Docker Hub](https://hub.docker.com/_/python) |
 | `pydantic` / `pydantic-settings` | 2.14.4 / 2.16.4 | ingestion (event model, config) | [PyPI](https://pypi.org/project/pydantic/) |
 | `prometheus-client` | 0.26.0 | ingestion metrics | [PyPI](https://pypi.org/project/prometheus-client/) |
@@ -100,11 +101,11 @@ What the Flink distribution already ships (checked inside `flink:2.2.2-java17`, 
 | Pair | Status | Evidence |
 |---|---|---|
 | Spark 4.3.0 ↔ Java 17 / Python 3.12 | ✅ | spark-parent POM `java.version=17`; pyspark `requires_python >= 3.11` |
-| Spark 4.3.0 (Hadoop client 3.5.0) ↔ YARN/HDFS 3.4.3 | ⚠️ expected OK | Hadoop guarantees client/server wire compatibility within major version 3. Verify with `spark-submit --master yarn` SparkPi in Phase 6 |
-| Spark 4.3.0 ↔ Hive metastore 4.1.0 | ✅ | `spark.sql.hive.metastore.version` supports 4.0.0–4.1.0; use `spark.sql.hive.metastore.jars=maven` (or `path`) with 4.1.0 jars, since builtin is 2.3.10 |
+| Spark 4.3.0 (Hadoop client 3.5.0) ↔ YARN/HDFS 3.4.3 | ✅ verified 2026-12-16 | `make spark-pi` → `final status: SUCCEEDED`, `Pi is roughly 3.1417…`; `make spark-smoke` wrote and read back 1,000,000 Parquet rows on HDFS (`hadoop_client 3.5.0`, Java 17.0.21.1) |
+| Spark 4.3.0 ↔ Hive metastore 4.1.0 | ✅ (not used) | `spark.sql.hive.metastore.version` supports 4.0.0–4.1.0 with 4.1.0 jars (builtin client is 2.3.10). **ADR-0013:** Spark writes Parquet paths only; partitions are registered through HiveServer2, so no metastore jars are needed |
 | Hive metastore 4.1.0 ↔ Hadoop 3.4.3 | ✅ | Built against Hadoop 3.4.1 (same minor) |
 | Hive metastore 4.1.0 ↔ Postgres 17 | ✅ expected | Standard schema tool support for Postgres. Verify `schematool -initSchema` in Phase 1 (task 1.5) |
-| ⚠️ PySpark driver ↔ executors | constraint | PySpark executors run **inside the NodeManager container**, so the custom Hadoop image must ship **Python 3.12**, the same minor version as the Spark client image. Check the Spark image's Python version in Phase 6 |
+| ⚠️ PySpark driver ↔ executors | resolved by ADR-0013 | Checked 2026-12-16: `apache/spark:4.3.0-…-python3-ubuntu` and `adsb/hadoop` (NodeManager) both ship Python **3.10.12**, but PySpark 4.3.0 `requires_python >= 3.11`. Fix: Python 3.12.16 at `/opt/python-3.12` in the Hadoop image + YARN **cluster** deploy mode, so driver and executors both run there (`spark.pyspark.python`). ✅ 2026-12-16 `make spark-smoke`: `driver_python 3.12.16`, `executor_pythons [3.12.16]` |
 
 ### 3.3 HBase ↔ Hadoop ↔ ZooKeeper ↔ Java
 | Pair | Status | Evidence |
@@ -118,8 +119,8 @@ What the Flink distribution already ships (checked inside `flink:2.2.2-java17`, 
 | Pair | Status | Evidence |
 |---|---|---|
 | Airflow 3.4.1 ↔ Python 3.12 | ✅ | `requires_python >=3.11, !=3.15.*`; official `-python3.12` image |
-| Providers (spark 6.4.0, hive 10.0.0, slack 9.11.1) ↔ Airflow 3.4.1 | ✅ | All require `apache-airflow >= 2.11.0` |
-| Airflow ↔ Spark on YARN | design | `SparkSubmitOperator` needs a Spark 4.3.0 client + Hadoop configs in the Airflow image (custom image in Phase 6) |
+| Providers (spark 6.4.0, hive 10.0.0, slack 9.11.1) ↔ Airflow 3.4.1 | ✅ | All require `apache-airflow >= 2.11.0`; the official constraints file `constraints-3.4.1/constraints-3.12.txt` pins exactly these versions (+ `pyspark-client` 4.3.0, `PyHive` 0.7.0, `thrift` 0.25.0, `pure-sasl` 0.6.2). Slack 9.11.1 is already in the base image |
+| Airflow ↔ Spark on YARN | ✅ verified 2026-12-16 | `adsb/airflow:3.4.1` = official image + `/opt/spark` from the Spark image + JDK 17 from Temurin; `spark-submit` in cluster mode (ADR-0013). Provider 6.4.0 defaults to `durable=True`, which **refuses** YARN cluster mode unless the task tracks the job through the ResourceManager REST API (`yarn_track_via_rm_api=True` + connection extra `yarn_resourcemanager_webapp_address`): all DAG Spark tasks use `dags/adsb_lib/spark.py`. `dags test adsb_smoke` → `state=success` |
 
 ### 3.5 Ingestion
 | Pair | Status | Evidence |
@@ -166,4 +167,5 @@ All six were approved as recommended. D1 is recorded in ADR-0003.
   ✅ 2026-12-16 (task 5.2): `schematool -dbType postgres -initOrUpgradeSchema` → `Initialized Hive Metastore Server schema successfully`; `VERSION.SCHEMA_VERSION` in Postgres = `4.1.0`; idempotent on restart. JDBC driver pgjdbc 42.7.15.
 - [x] Phase 2: Flume 1.11.0 Kafka sink → Kafka 4.4.0 produce test (2026-12-15, see §3.5).
 - [x] Phase 3: `influxdb-client-java` 7.5.0 vs 8.0.0 → **8.0.0** (2026-12-15, only the Spring module broke).
-- [ ] Phase 6: Spark 4.3.0 on YARN 3.4.3 (SparkPi); Python version parity driver ↔ NodeManager; metastore 4.1.0 jars.
+- [x] Phase 6 (task 6.1): Spark 4.3.0 (Hadoop client 3.5.0) on YARN/HDFS 3.4.3 (`make spark-pi`); Python 3.12 on driver and executors (`make spark-smoke`); Airflow → spark-submit (`adsb_smoke`). Metastore 4.1.0 jars: not needed (ADR-0013 decision 5).
+  ✅ 2026-12-16: SparkPi `SUCCEEDED`; smoke `driver_python 3.12.16`, `executor_pythons [3.12.16]`, 1,000,000 Parquet rows round trip; `dags test adsb_smoke` `state=success` with RM REST tracking.

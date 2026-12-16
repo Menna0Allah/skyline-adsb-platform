@@ -30,6 +30,8 @@ infra/docker/flume/dist/
 # HBase tarball, same procedure (RUNBOOK)
 infra/docker/hbase/dist/
 infra/docker/hive/dist/
+# Portable Python 3.12 for PySpark on YARN (ADR-0013)
+infra/docker/hadoop/dist/
 
 # IDE / OS
 .idea/

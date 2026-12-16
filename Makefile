@@ -27,6 +27,7 @@ endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
+        spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -41,8 +42,12 @@ env-check:
 	@if [[ "$(PROFILE)" == realtime || "$(PROFILE)" == batch ]] && \
 	   grep -qE '^GRAFANA_ADMIN_PASSWORD=(change-me)?\r?$$' .env; then \
 	  echo "Set GRAFANA_ADMIN_PASSWORD in .env first" >&2; exit 1; fi
+	@# Airflow (batch profile): login password + api-server secrets must be set (ADR-0013).
+	@if [[ "$(PROFILE)" == batch ]] && \
+	   grep -qE '^AIRFLOW_(ADMIN_PASSWORD|SECRET_KEY|JWT_SECRET)=(change-me)?\r?$$' .env; then \
+	  echo "Set AIRFLOW_ADMIN_PASSWORD, AIRFLOW_SECRET_KEY and AIRFLOW_JWT_SECRET in .env first (secrets: openssl rand -hex 32)" >&2; exit 1; fi
 
-build: env-check ## Build all custom images (Hadoop, HBase, Hive, Flume, ingestion, flink-client)
+build: env-check ## Build all custom images (Hadoop, HBase, Hive, Flume, ingestion, flink-client, spark-client, Airflow)
 	$(COMPOSE) --profile '*' build
 
 # Core services have no profile, so they always start; PROFILE adds a group on top.
@@ -84,6 +89,32 @@ beeline: env-check ## SQL on HiveServer2 (batch profile): interactive, or make b
 	  beeline -u jdbc:hive2://localhost:10000/default -n hadoop --silent=true --showWarnings=false \
 	  $(if $(SQL),-e "$(SQL)",$(if $(filter 0,$(shell test -t 0; echo $$?)),,-f /dev/stdin))
 
+# --- Spark on YARN + Airflow (Phase 6, ADR-0013) ------------------------------------------------
+SPARK_CLIENT := $(COMPOSE) run --rm -T spark-client bash /opt/adsb/scripts/spark-job.sh
+
+spark-init: env-check ## Spark: upload the jars archive to HDFS once (idempotent; FORCE=1 replaces it)
+	@$(COMPOSE) run --rm -T -e FORCE="$(FORCE)" spark-client bash /opt/adsb/scripts/spark-job.sh init
+
+spark-pi: env-check ## Spark: SparkPi on YARN (cluster mode) and print its result
+	@$(SPARK_CLIENT) pi
+
+spark-smoke: env-check ## Spark: PySpark smoke job (Python 3.12 driver/executors, HDFS Parquet round trip)
+	@$(SPARK_CLIENT) smoke
+
+spark-submit: env-check ## Spark: submit a job: make spark-submit JOB=batch/jobs/<job>.py ARGS="--dt 2026-12-13"
+	@test -n "$(JOB)" || { echo "usage: make spark-submit JOB=batch/jobs/<job>.py [ARGS=…]" >&2; exit 2; }
+	@$(SPARK_CLIENT) submit /opt/adsb/$(JOB) $(ARGS)
+
+spark-logs: env-check ## Spark: stdout of a finished YARN application: make spark-logs APP=application_…
+	@test -n "$(APP)" || { echo "usage: make spark-logs APP=application_…" >&2; exit 2; }
+	@$(SPARK_CLIENT) logs $(APP)
+
+airflow: env-check ## Airflow CLI in the scheduler (batch profile): make airflow CMD="dags list"
+	$(COMPOSE) exec -T airflow-scheduler airflow $(CMD)
+
+airflow-check: env-check ## Airflow: version, providers, DAG import errors, HiveServer2 + Spark connections
+	@bash infra/scripts/airflow-check.sh
+
 smoke-core: env-check ## Phase 1 acceptance checks: HDFS, YARN jobs, Kafka round trip
 	@bash infra/scripts/smoke-core.sh
 
@@ -94,7 +125,8 @@ SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
 
 lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compose file
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh reference-data/download.sh \
-	  infra/docker/hadoop/entrypoint.sh infra/docker/hbase/entrypoint.sh infra/docker/flume/*.sh
+	  infra/docker/hadoop/entrypoint.sh infra/docker/hbase/entrypoint.sh infra/docker/flume/*.sh \
+	  infra/docker/airflow/entrypoint.sh
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) -s bash ingestion/flume/flume-env.sh
 	$(COMPOSE) config -q && echo "compose file: valid"
 
@@ -178,7 +210,7 @@ lint: lint-python lint-java ## Lint and format-check Python and Java
 
 lint-python: ## Python: ruff + black --check
 	$(PY_DEV_BUILD)
-	$(PY_DEV_RUN) sh -c "ruff check ingestion tools tests && black --check ingestion tools tests"
+	$(PY_DEV_RUN) sh -c "ruff check ingestion tools batch dags tests && black --check ingestion tools batch dags tests"
 
 lint-java: ## Java: spotless check (google-java-format, AOSP style)
 	$(MVN) spotless:check
@@ -187,7 +219,7 @@ format: format-python format-java ## Auto-format Python and Java
 
 format-python: ## Python: ruff --fix + black
 	$(PY_DEV_BUILD)
-	$(PY_DEV_RUN) sh -c "ruff check --fix ingestion tools tests && black ingestion tools tests"
+	$(PY_DEV_RUN) sh -c "ruff check --fix ingestion tools batch dags tests && black ingestion tools batch dags tests"
 
 format-java: ## Java: spotless apply
 	$(MVN) spotless:apply

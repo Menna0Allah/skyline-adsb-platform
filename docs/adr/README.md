@@ -17,5 +17,6 @@ alternatives considered. A decision changes only through a new ADR that supersed
 | [0010](0010-dedupe-event-id-plus-near-duplicate-rule.md) | Dedupe by `event_id` plus a near-duplicate rule (option B) | Accepted |
 | [0011](0011-hbase-idempotent-writes-and-flight-sessions.md) | HBase writes are idempotent Puts at event time; flight sessions live in the realtime job | Accepted |
 | [0012](0012-hive-catalog-tez-local-hiveserver2.md) | Hive is the catalog; HiveServer2 runs its queries in Tez local mode | Accepted |
+| [0013](0013-spark-cluster-mode-python-3-12-on-yarn.md) | Spark runs in YARN cluster mode on a portable Python 3.12; Airflow only submits | Accepted |
 
 Template: `# ADR-NNNN: Title` · Status · Date · Deciders · **Context** · **Decision** · **Consequences** · **Alternatives considered**.

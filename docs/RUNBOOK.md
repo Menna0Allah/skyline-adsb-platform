@@ -80,9 +80,16 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make status-archive` | Like `status-realtime`, plus the counters `archivedValid` / `archivedInvalid_<reason>`, the newest `dt=/hour=` partitions (files, MiB) and the number of **in-progress files older than 10 min** (should be 0: files are finished on every checkpoint, every 5 min) |
 | `make archive-orphans` | Lists hidden in-progress files left behind by a crash of job 2 (§5.4): `… 1 in-progress files, 1 orphaned:` + paths, `dry run: delete them with APPLY=1`. Refuses unless job 2 is RUNNING with ≥ 1 checkpoint since its start; only hidden files last changed before the newest completed checkpoint count (a live job finishes its open files at every checkpoint). `APPLY=1` deletes them |
 | `make stop-archive` | Stops job 2 with a savepoint (prints the `make submit-archive FROM=…` line). Open Parquet files are finished by the savepoint |
-| `make up PROFILE=batch` | Core + Flume + InfluxDB + Grafana + **Hive** (Phase 5): `hive-metastore` (Thrift 9083, inside the network; runs `schematool -initOrUpgradeSchema` on every start: creates the schema in Postgres once, then only checks it) and `hiveserver2` (JDBC `127.0.0.1:10000`, web UI `http://localhost:10002`). Queries run inside HiveServer2 (Tez local mode, ADR-0012) |
+| `make up PROFILE=batch` | Core + Flume + InfluxDB + Grafana + **Hive** (Phase 5): `hive-metastore` (Thrift 9083, inside the network; runs `schematool -initOrUpgradeSchema` on every start: creates the schema in Postgres once, then only checks it) and `hiveserver2` (JDBC `127.0.0.1:10000`, web UI `http://localhost:10002`). Queries run inside HiveServer2 (Tez local mode, ADR-0012). Phase 6: + **Airflow** `airflow-apiserver` (UI `http://localhost:8081`, user `admin`; migrates the DB on start), `airflow-scheduler` (LocalExecutor) and `airflow-dag-processor`. Refuses while `AIRFLOW_ADMIN_PASSWORD`/`AIRFLOW_SECRET_KEY`/`AIRFLOW_JWT_SECRET` are `change-me` |
 | `make hive-ddl` | Creates database `adsb` and the 7 external tables from `batch/sql/` (idempotent), then checks each: `check adsb.raw_live_positions /data/raw/live partitions=dt,hour OK` … `hive-ddl: 7 tables OK`; exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §11) |
 | `make hive-partitions` | Registers new `dt=/hour=` folders of Flink job 2 with Hive (`MSCK REPAIR TABLE … ADD PARTITIONS` on `raw_live_positions`, `raw_live_invalid`): `adsb.raw_live_positions 7 partitions +1 new -0 dropped (newest dt=…/hour=14)`. Idempotent; run it after a replay (or hourly) before querying. `TABLES="…"` picks tables, `SYNC=1` also drops partitions whose folder was deleted. ≈ 35 s. Phase 6: Airflow `adsb_hourly_partitions` does this |
+| `make spark-init` | Uploads Spark's jars once as `hdfs:///spark/jars/spark-4.3.0-jars.zip` (`spark.yarn.archive`; otherwise every submit uploads ≈ 300 MB). Idempotent, `FORCE=1` replaces it. Needs `/spark/jars` (`make hdfs-init`) |
+| `make spark-pi` | SparkPi on YARN in cluster mode from the one-off `spark-client` container: prints `Submitted application …`, `final status: SUCCEEDED` and `Pi is roughly 3.14…` (from the aggregated YARN logs) |
+| `make spark-smoke` | `batch/jobs/smoke.py` on YARN: prints `smoke: {…}` (Spark, Hadoop client, Java, driver and executor Python, Parquet rows) and `smoke: OK`. Fails if driver/executor Python differ or are < 3.11, or the HDFS Parquet round trip fails |
+| `make spark-submit JOB=batch/jobs/<job>.py ARGS="…"` | Any batch job by hand (same settings as Airflow: `infra/config/spark/spark-defaults.conf`) |
+| `make spark-logs APP=application_…` | stdout of every container of a finished application (`yarn logs`). In cluster mode the driver's prints end up here, not in Airflow's task log |
+| `make airflow CMD="…"` | Airflow CLI in the scheduler, e.g. `CMD="dags list"`, `CMD="dags test adsb_smoke"` |
+| `make airflow-check` | Airflow version + the spark/hive/slack providers, no DAG import errors, HiveServer2 `show databases` contains `adsb`, `spark_default` = yarn/cluster: `check … OK` per line, `airflow-check: all checks OK` |
 | `make beeline` | SQL on HiveServer2 as HDFS user `hadoop`: interactive, `make beeline SQL="show databases"`, or a file piped in (`make beeline < batch/sql/x.sql`) |
 | `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
 | `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
@@ -94,7 +101,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 
 **Data.** Everything lives in Docker named volumes (`adsb_namenode`, `adsb_datanode`, `adsb_nodemanager`,
 `adsb_zookeeper-data`, `adsb_zookeeper-datalog`, `adsb_kafka-data`, `adsb_postgres-data`, and since Phase 2
-`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`, `adsb_grafana-data`; HBase has no volume: its tables and
+`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`, `adsb_grafana-data`, and since Phase 6 `adsb_airflow-logs`; HBase has no volume: its tables and
 write-ahead logs live in HDFS under `/hbase`) inside Docker's disk
 on D:. `make down` keeps them. Deleting them (`docker compose … down -v`) **erases all platform data**:
 ask the owner first (CLAUDE.md §5).
@@ -155,6 +162,23 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 - `make beeline` prints SLF4J/log4j start-up warnings before the result; they are harmless (the image turns on
   log4j's debug output; it cannot be switched off from outside). `make hive-ddl` filters them.
 
+**Phase 6 prerequisites (once; task 6.1, ADR-0013).**
+- Images: `apache/airflow:3.4.1-python3.12`, `apache/spark:4.3.0-scala2.13-java17-python3-ubuntu` and
+  `eclipse-temurin:17.0.21.1_2-jdk` are already local (no pull). Building `adsb/airflow:3.4.1` downloads Airflow's
+  constraints file and ≈ 30 MB of provider wheels (spark, hive) from PyPI.
+- Portable Python 3.12 for the Hadoop image (31 MB), downloaded by hand from the repo root in PowerShell:
+  `curl.exe -L -o "infra\docker\hadoop\dist\cpython-3.12.16+20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz" "https://github.com/astral-sh/python-build-standalone/releases/download/20261215/cpython-3.12.16%2B20261215-x86_64-unknown-linux-gnu-install_only_stripped.tar.gz"`
+  (create `infra\docker\hadoop\dist\` first; the Dockerfile checks the SHA-256).
+- New `.env` variables: `AIRFLOW_ADMIN_PASSWORD`, `AIRFLOW_SECRET_KEY`, `AIRFLOW_JWT_SECRET` (required; secrets via
+  `openssl rand -hex 32`), optional `AIRFLOW_HOST_PORT`, `AIRFLOW_*_MEM_LIMIT`, `SPARK_CLIENT_MEM_LIMIT`. Compose
+  refuses to start **any** profile until the three required ones exist.
+- Rebuilding `adsb/hadoop` recreates the four Hadoop containers, which stops every YARN application. Order:
+  `make stop-archive` (and `make stop-realtime` if job 1 runs) → `make down` → `make build` →
+  `make up PROFILE=batch` → `make hdfs-init` (adds `/spark/jars`) → `make spark-init` →
+  `make submit-archive FROM=<savepoint>`.
+- Airflow runs on the existing Postgres database `airflow` (created in Phase 1); the api-server migrates its schema
+  on every start (`_AIRFLOW_DB_MIGRATE`, idempotent). DAGs start **paused**.
+
 ## 4. Health checks
 
 ### 4.1 Web UIs (Windows browser or WSL)
@@ -169,6 +193,7 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 | HBase Master (region servers, tables, regions) | http://localhost:16010 |
 | HBase RegionServer | http://localhost:16030 |
 | HBase REST API (read-only; `/version/cluster`) | http://localhost:8080 |
+| **Airflow** (user `admin`, password `AIRFLOW_ADMIN_PASSWORD`; batch profile) | http://localhost:8081 |
 | Flink UI of job 1 (via the YARN proxy; link printed by `make submit-realtime` / `status-realtime`) | http://localhost:8088/proxy/&lt;application id&gt;/ |
 | Kafka (host tools) | `localhost:29092` |
 | Postgres (host tools) | `localhost:15432` |
@@ -197,6 +222,9 @@ How each container decides it is "healthy" (compose healthchecks):
 | kafka | `kafka-broker-api-versions.sh` connects |
 | postgres | `pg_isready` |
 | influxdb | `influx ping` (HTTP `/health`) |
+| airflow-apiserver | `/api/v2/monitor/health` answers (DB migrated, API up) |
+| airflow-scheduler | scheduler health server `:8974/health` |
+| airflow-dag-processor | `airflow jobs check --job-type DagProcessorJob` finds its recent heartbeat |
 
 ### 4.3 Memory budget (16 GB)
 Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 2026-12-15, right after
@@ -221,6 +249,11 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | **Flink job 2 on YARN** (inside nodemanager) | 1.75 GiB of the pool: JobManager 768 MiB + 1 TaskManager 1 GiB (1 slot, no managed memory) | – | nodemanager 1.51 GiB in use with job 2 alone (job 1 stopped, 2026-12-16) |
 | hive-metastore (batch) | 768 MiB | 512 MB | 260 MiB idle (2026-12-16) |
 | hiveserver2 (batch) | 1.5 GiB | 1 GB (also runs the queries, Tez local) | 403 MiB idle; 1.01 GiB after counting 381 k rows over 6 partitions (2026-12-16) |
+| airflow-apiserver (batch) | 768 MiB | – | 245 MiB (2026-12-16, after `airflow-check`) |
+| airflow-scheduler (batch; + task subprocesses; `spark-submit` exits after submitting, ADR-0013) | 1.25 GiB | – | 446 MiB (2026-12-16) |
+| airflow-dag-processor (batch) | 640 MiB | – | 290 MiB (2026-12-16) |
+| spark-client (one-off `make spark-*`) | 1 GiB | – | only while a `make spark-*` command runs |
+| **Spark job on YARN** (inside nodemanager) | ≈ 3.8 GiB of the pool: driver 768 MiB + 2 executors × 768 MiB, each + 384 MiB overhead (`spark-defaults.conf`) | – | SparkPi and the smoke job ran fine (2026-12-16); real jobs are measured in 6.2 |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
 | hbase-master (realtime) | 512 MiB | 320 MB | 230 MiB, no tables yet (2026-12-16) |
 | hbase-regionserver (realtime) | 1 GiB | 640 MB | 280 MiB, no tables yet (2026-12-16) |
@@ -228,7 +261,8 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 
 How to read it:
 - **Daemons:** ≈ 5.1 GiB of limits. **YARN job pool:** 6 GiB (`YARN_NM_MEMORY_MB=6144`), used only while
-  Flink/Spark jobs run (Flink job 1 = 2.5 GB, Flink job 2 = 1.75 GB; planned: one Spark job ≈ 1.9 GB).
+  Flink/Spark jobs run (Flink job 1 = 2.5 GB, Flink job 2 = 1.75 GB, one Spark job ≈ 3.8 GB: Spark fits next to
+  job 2 but not next to both Flink jobs, ADR-0013).
 - Worst case for core with all jobs running ≈ 11 GiB, leaving ≈ 4.5 GiB of the 15.6 GiB Docker VM for the
   realtime/batch/monitoring services (InfluxDB, Grafana, Flume, HBase, Hive, Airflow, Prometheus).
   Realtime profile on top of core (Phase 4): Flume + InfluxDB + Grafana + HBase ≈ 3.5 GiB of limits,
