@@ -9,8 +9,9 @@
 set -euo pipefail
 
 cd "$(dirname "$0")/../.."
-COMPOSE=(docker compose --env-file .env -f infra/docker-compose.yml)
-DATA_ROOT=${HIVE_DATA_ROOT:-/data}
+HIVE_SCRIPT=hive-ddl
+# shellcheck source=infra/scripts/hive-lib.sh
+source infra/scripts/hive-lib.sh
 SQL_DIR=batch/sql
 
 # table → HDFS location (ARCHITECTURE §3.6); the check below compares Hive's view with this list.
@@ -24,21 +25,7 @@ declare -A EXPECTED=(
   [dq_results]="$DATA_ROOT/quality/results"
 )
 
-# beeline reading SQL from stdin. The image's log4j/SLF4J start-up chatter is filtered out;
-# errors ("Error: …") are kept, and beeline's exit code is kept through pipefail.
-beeline() {
-  "${COMPOSE[@]}" exec -T hiveserver2 beeline -u jdbc:hive2://localhost:10000/default -n hadoop \
-    --silent=true --showWarnings=false --outputformat=tsv2 --showHeader=false \
-    --hivevar data_root="$DATA_ROOT" -f /dev/stdin 2>&1 |
-    { grep -vE '^SLF4J:|^WARNING: log4j|^[0-9T:.-]+Z main (INFO|WARN) |^Please remove the .packages.|^See https://logging.apache.org' || true; }
-}
-
-fail() {
-  echo "hive-ddl: ERROR: $*" >&2
-  exit 1
-}
-
-"${COMPOSE[@]}" exec -T hiveserver2 true 2>/dev/null || fail "hiveserver2 is not running: make up PROFILE=batch"
+require_hiveserver2
 
 files=("$SQL_DIR"/[0-9]*.sql)
 echo "hive-ddl: applying ${#files[@]} files from $SQL_DIR (data root $DATA_ROOT)"

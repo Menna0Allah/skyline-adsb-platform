@@ -706,7 +706,9 @@ so `hour='08'` matches the folder name. Columns are matched **by name**, so Phas
 Changing a table: `DROP TABLE adsb.<name>` (files stay), edit the SQL, `make hive-ddl`, then re-register partitions.
 
 Partitions are not discovered automatically: a new `dt=/hour=` folder is visible to SQL only after it is registered
-(`MSCK REPAIR TABLE …` or `ALTER TABLE … ADD PARTITION`; task 5.4 / Airflow `adsb_hourly_partitions`).
+(`make hive-partitions` = `MSCK REPAIR TABLE … ADD PARTITIONS`, task 5.4; Airflow `adsb_hourly_partitions` from Phase 6).
+The open hour's folder can be registered early: Hive skips hidden `.part-…inprogress…` files, so rows appear as
+Flink checkpoints commit them. Phase 6 Spark jobs register the partitions they write themselves.
 
 Duplicate checks on the raw live table: `count(*) = count(DISTINCT kafka_partition, kafka_offset)` (archiver wrote
 each record once); `count(DISTINCT event_id)` is lower when an event reached Kafka twice (kept on purpose).

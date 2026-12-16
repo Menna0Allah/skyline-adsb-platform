@@ -115,7 +115,7 @@ Tasks
 - [x] 5.1 Archive job: KafkaSource (group `hdfs-archiver`), validation, Parquet `FileSink`, bucket assigner on event_ts `dt=/hour=`, roll on checkpoint. `make submit-archive`.
 - [x] 5.2 Hive metastore + HiveServer2 containers (Postgres backend).
 - [x] 5.3 `batch/sql/` DDL: `raw_live_positions`, `raw_official_positions`, `clean_positions`, `flights`, `daily_kpis`, `dq_results` (external, partitioned, Parquet).
-- [ ] 5.4 Hourly Airflow DAG or script to register partitions (Airflow container arrives in Phase 6; use a script now, move into DAG then).
+- [x] 5.4 Hourly Airflow DAG or script to register partitions (Airflow container arrives in Phase 6; use a script now, move into DAG then).
 
 Acceptance
 - After 15 min of replay: `hdfs dfs -ls /data/raw/live/dt=*/hour=*/` shows Parquet files; no `.inprogress` files older than 10 min.
@@ -185,6 +185,11 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 5.4 Hive partition registration ✅
+- Done: `infra/scripts/hive-partitions.sh` + `make hive-partitions [TABLES="…" SYNC=1]`: per table `SHOW PARTITIONS` → `MSCK REPAIR TABLE adsb.<t> ADD PARTITIONS` (or `SYNC`) → `SHOW PARTITIONS`, prints the count, the added/dropped partitions and the newest one; fails on any `Error:`. Default tables: `raw_live_positions`, `raw_live_invalid` (the ones Flink job 2 writes; Phase 6 Spark jobs register their own). Shared `infra/scripts/hive-lib.sh` (compose command, filtered `beeline()`, `fail`, `require_hiveserver2`), now also used by `hive-ddl.sh`. Docs: RUNBOOK §3, DATA_CONTRACTS §11, CLAUDE.md §8. The Airflow DAG `adsb_hourly_partitions` (Phase 6) will run the same statement.
+- Evidence: first run on the 5.3 state → `+0 new` (idempotent, ≈ 37 s). ×10 replay of 2026-12-13 for 180 s (8,889 events) → `make hive-partitions` → `raw_live_positions 7 partitions +1 new (newest dt=2026-12-16/hour=14)`; at that moment the hour held one committed file (166 rows, readable) and one hidden `.inprogress` file (ignored by Hive). After the next checkpoint: rerun `+0 new`; **Hive 390,290 valid + 41 invalid = 390,331 = Kafka end offsets**, distinct `(kafka_partition, kafka_offset)` = 390,290. `SYNC=1` exit 0 with nothing dropped; unknown table → `Table not found`, exit 2. `make lint-infra` clean; `make hive-ddl` still `7 tables OK` after the refactor.
+- Next: Phase 5 acceptance (ARCHITECTURE Phase 5): 15-min replay → Parquet present, no `.inprogress` older than 10 min, beeline count ≈ Kafka; then the NodeManager-kill drill (needs the owner's choice: restart from the retained checkpoint vs Flink ZooKeeper HA).
 
 ### 2026-12-16 — 5.3 Hive DDL: database `adsb` + 7 external tables ✅
 - Done: `batch/sql/00_database.sql` … `40_dq_results.sql`: `raw_live_positions`, `raw_live_invalid` (addition: rejected records), `raw_official_positions` (`dt`, `instance`), `clean_positions`, `flights`, `daily_kpis` (long format = InfluxDB `adsb_daily`), `dq_results`; all EXTERNAL Parquet/Snappy, purge off, locations from `${hivevar:data_root}`, column comments. `infra/scripts/hive-ddl.sh` + `make hive-ddl` (pipes the files to beeline, filters the image's log4j chatter, keeps beeline's exit code, then checks type/location/partition columns of each table). `make beeline` documented. Hive runs as HDFS user **`hive`** (compose comment, `init-hdfs.sh`: owner of `/user/hive/*` and scratch root `/tmp/hive` 733). Docs: DATA_CONTRACTS §11, RUNBOOK §3 (command, trap 4), ADR-0012 decision 4, CLAUDE.md §8.

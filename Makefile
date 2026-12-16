@@ -26,7 +26,7 @@ define todo
 endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
-        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive beeline hive-ddl replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
+        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -75,6 +75,9 @@ hbase-shell: env-check ## Interactive HBase shell (realtime profile); pipe comma
 
 hive-ddl: env-check ## Hive: database adsb + external tables from batch/sql/, then check them (idempotent)
 	@bash infra/scripts/hive-ddl.sh
+
+hive-partitions: env-check ## Hive: register new dt=/hour= folders of Flink job 2 (idempotent) [TABLES="…" SYNC=1]
+	@TABLES="$(TABLES)" SYNC="$(SYNC)" bash infra/scripts/hive-partitions.sh
 
 beeline: env-check ## SQL on HiveServer2 (batch profile): interactive, or make beeline SQL="show databases" / pipe a file in
 	$(COMPOSE) exec $(if $(SQL),-T,$(if $(filter 0,$(shell test -t 0; echo $$?)),,-T)) hiveserver2 \
