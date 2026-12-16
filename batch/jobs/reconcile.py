@@ -11,8 +11,10 @@ Unit: distinct (hex, UTC minute) pairs on day D. Official pairs come from ``raw_
 
 Because a replay can sit in any ``dt`` folder, all of ``raw/live`` is read unless ``--live-dts``
 names the folders. Output: ``curated/reconcile/dt=D``, one row per source (always both). Besides the
-whole-day coverage, ``window_coverage_pct`` covers only the minutes between the first and the last
-pair the source saw: a 15-minute replay covers little of the day but ~100 % of its own window.
+whole-day coverage, ``window_coverage_pct`` counts only the *active* minutes: those in which the
+source saw at least one aircraft. A replay run in several short sessions covers little of the day
+but ~100 % of its active minutes; the gaps between sessions do not count as missed.
+``window_start_ts`` / ``window_end_ts`` are the first and last active minute.
 """
 
 from __future__ import annotations
@@ -73,7 +75,8 @@ def compare(official: DataFrame, observed: DataFrame, source: str, computed_at: 
     if lo is None:
         window_official, window_pct, start, end = 0, None, None, None
     else:
-        window_official = official.where(F.col("minute").between(lo, hi)).count()
+        active = observed.select("minute").distinct()
+        window_official = official.join(active, "minute", "left_semi").count()
         window_pct = round(100.0 * matched / window_official, 3) if window_official else None
         start, end = lo * MINUTE_MS, hi * MINUTE_MS
     pct = round(100.0 * matched / n_official, 3) if n_official else None

@@ -53,7 +53,8 @@ def test_live_and_replay_coverage(spark, tmp_path: Path) -> None:
         + [dict(hex="ffffff", event_ts=NOON, source="receiver")],
         dt=DAY,
     )
-    # replay of the same day, run 3 days later: matched on source_event_ts, minutes 20-29
+    # replay of the same day, run 3 days later in two sessions (minutes 20-24 and 40-44):
+    # matched on source_event_ts; the gap 25-39 is not part of its window
     live(
         spark,
         tmp_path,
@@ -65,7 +66,7 @@ def test_live_and_replay_coverage(spark, tmp_path: Path) -> None:
                 source="replay",
             )
             for h in ("aaaaaa", "bbbbbb")
-            for m in range(20, 30)
+            for m in [*range(20, 25), *range(40, 45)]
         ],
         dt=REPLAYED_ON,
     )
@@ -83,6 +84,7 @@ def test_live_and_replay_coverage(spark, tmp_path: Path) -> None:
         20,
         100.0,
     )
+    assert (rp.window_start_ts, rp.window_end_ts) == (NOON + 20 * MIN, NOON + 44 * MIN)
 
     # --live-dts limits the folders: the replay folder left out -> nothing observed
     r = by_source(spark, tmp_path, live_dts=[DAY])

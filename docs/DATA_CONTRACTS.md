@@ -746,7 +746,8 @@ after midnight are cut short until D is built again: the nightly DAG also rebuil
 (all instances, `event_ts` on D). `live` = `raw_live_positions` with `source` live|receiver (minute of `event_ts`);
 `replay` = `source` replay, minute of `source_event_ts` (any `dt` folder, since a replay runs later; `--live-dts`
 limits the folders). `coverage_pct` = 100 × matched ÷ official over the day; `window_coverage_pct` = the same
-inside [first, last] minute the source saw. Fails when D has no official rows.
+over the source's *active* minutes only (minutes in which it saw ≥ 1 aircraft; gaps between replay sessions
+are not counted as missed); `window_start_ts`/`window_end_ts` = first/last active minute. Fails when D has no official rows.
 
 **`daily_kpis --dt D`** (after `reconcile`): long format, one row per (metric, dimension):
 
