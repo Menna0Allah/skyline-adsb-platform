@@ -25,7 +25,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell smoke-core logs lint-infra \
+.PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
@@ -128,6 +128,11 @@ dedupe-check: env-check ## Flux: map positions of the injected duplicate (hex 01
 ingest-check: env-check ## Compare spool line count with Kafka messages in adsb.positions.raw
 	@bash infra/scripts/ingest-check.sh
 
+lookup: env-check ## Latest state + last 5 flights of one aircraft from HBase REST: make lookup HEX=4b1814 [REPEAT=5]
+	@test -n "$(HEX)" || { echo "usage: make lookup HEX=<6 hex digits> [REPEAT=5]"; exit 2; }
+	@port=$$(grep -E '^HBASE_REST_HOST_PORT=' .env | tail -1 | cut -d= -f2- | tr -d '\r'); \
+	HBASE_REST_URL=http://127.0.0.1:$${port:-8080} python3 tools/aircraft_lookup.py "$(HEX)" --repeat "$(or $(REPEAT),1)"
+
 reference-data: ## Download enrichment reference data (~16 MB, idempotent; FORCE=1 to refresh)
 	@bash reference-data/download.sh
 
@@ -152,7 +157,7 @@ lint: lint-python lint-java ## Lint and format-check Python and Java
 
 lint-python: ## Python: ruff + black --check
 	$(PY_DEV_BUILD)
-	$(PY_DEV_RUN) sh -c "ruff check ingestion tests && black --check ingestion tests"
+	$(PY_DEV_RUN) sh -c "ruff check ingestion tools tests && black --check ingestion tools tests"
 
 lint-java: ## Java: spotless check (google-java-format, AOSP style)
 	$(MVN) spotless:check
@@ -161,7 +166,7 @@ format: format-python format-java ## Auto-format Python and Java
 
 format-python: ## Python: ruff --fix + black
 	$(PY_DEV_BUILD)
-	$(PY_DEV_RUN) sh -c "ruff check --fix ingestion tests && black ingestion tests"
+	$(PY_DEV_RUN) sh -c "ruff check --fix ingestion tools tests && black ingestion tools tests"
 
 format-java: ## Java: spotless apply
 	$(MVN) spotless:apply

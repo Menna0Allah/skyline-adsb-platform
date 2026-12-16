@@ -610,5 +610,7 @@ savepoint rewrites the same rows: no duplicate flights (ADR-0011). A job started
 that are in the air at that moment.
 
 Lookups: `get 'adsb:aircraft','<hex>'`; last 5 flights: `scan 'adsb:flights', {ROWPREFIXFILTER => '<hex>#', LIMIT => 5}`
-(newest first). REST (read-only, `http://127.0.0.1:8080`): `GET /adsb:aircraft/<hex>`; values are base64 in JSON.
+(newest first). REST (read-only, `http://127.0.0.1:8080`): `GET /adsb:aircraft/<hex>` and
+`GET /adsb:flights/*?startrow=<hex>%23&endrow=<hex>%24&limit=5` (`#`/`$` percent-encoded); keys, columns and values
+are base64 in the JSON. `make lookup HEX=<hex>` does both and prints them (RUNBOOK).
 

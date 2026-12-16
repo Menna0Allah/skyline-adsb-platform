@@ -78,6 +78,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make stop-realtime` | Stops job 1 with a **savepoint** in `/flink/savepoints/` and prints the `make submit-realtime FROM=…` line to resume. Use this (not `yarn application -kill`) for upgrades |
 | `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
 | `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
+| `make lookup HEX=<hex> [REPEAT=5]` | Demo CLI (`tools/aircraft_lookup.py`, Python stdlib only, runs on the WSL host): latest state + last 5 flights of one aircraft through HBase REST on `127.0.0.1:${HBASE_REST_HOST_PORT}`, times in Africa/Cairo, lookup time in ms; `REPEAT` prints first/warm timings. Exit 0 found, 1 unknown, 2 bad input or REST down. Also `python3 tools/aircraft_lookup.py <hex> --json` |
 | `make reference-data` | Downloads the enrichment reference data (~16 MB: Natural Earth countries, OurAirports, OpenFlights airlines) into `reference-data/` (git-ignored, idempotent, `FORCE=1` to refresh). See `reference-data/README.md` |
 
 **Profiles.** Core services (HDFS, YARN, ZooKeeper, Kafka, Postgres) have no profile, so they always start.
@@ -243,6 +244,9 @@ Notes:
 Duplicate check (one line): `echo "scan 'adsb:flights', {COLUMNS => ['f:start_ts','f:end_ts']}" | make hbase-shell`,
 then compare `start_ts` of consecutive flights of each hex with the previous `end_ts` (must differ by > 20 min).
 Freshness: 129 aircraft rows updated in the last 60 s, newest 7.9 s old (10 s throttle + 1 s flush).
+Flights close 20 min (event time) after their last report, so on a fresh replay the first `closed` rows appear
+after ~21 real minutes (ADR-0009): at +25 min, 74 of 602 flights were closed and 5 aircraft had a second flight,
+still 0 duplicates.
 Seen once: after resuming a Phase 3 savepoint, pending "signal lost" timers of the earlier run fire, so a few
 aircraft rows hold only alert counters (`c:*`) from before the replay. Correct, and expected after a restore.
 

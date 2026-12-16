@@ -15,7 +15,7 @@ select = ["E", "F", "W", "I", "UP", "B", "SIM", "RUF"]
 ignore = ["RUF001", "RUF002", "RUF003"]  # allow typographic characters (→, ×, −) in docs
 
 [tool.ruff.lint.isort]
-known-first-party = ["ingestion"]
+known-first-party = ["ingestion", "tools"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests/unit"]
@@ -23,7 +23,7 @@ pythonpath = ["."]
 addopts = "-q --strict-markers"
 
 [tool.coverage.run]
-source = ["ingestion"]
+source = ["ingestion", "tools"]
 branch = true
 
 [tool.coverage.report]

@@ -99,7 +99,7 @@ Tasks
 - [x] 4.1 HBase 2.6 image (master + regionserver, ZooKeeper from Phase 1, root dir on HDFS).
 - [x] 4.2 `create-hbase-tables.sh`: `adsb` namespace, `aircraft` (pre-split 8), `flights` (TTL 365 d).
 - [x] 4.3 Custom **HBase sink** (BufferedMutator, flush on checkpoint, idempotent puts) + flight-session logic in the realtime job (session gap 20 min → row in `flights`).
-- [ ] 4.4 Small CLI `tools/aircraft_lookup.py <hex>` that prints state + last 5 flights (via HBase REST/Thrift or Java shell wrapper) — for the demo.
+- [x] 4.4 Small CLI `tools/aircraft_lookup.py <hex>` that prints state + last 5 flights (via HBase REST/Thrift or Java shell wrapper) — for the demo.
 
 Acceptance
 - `hbase shell` → `status` healthy; `get 'adsb:aircraft','<hex>'` returns current state while replay runs.
@@ -185,6 +185,15 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 4.4 Lookup CLI + Phase 4 acceptance ✅ (Phase 4 done)
+- Done: `tools/aircraft_lookup.py` (stdlib only; HBase REST: `GET /adsb:aircraft/<hex>` + scan `[hex#, hex$)` limit 5 → state, today's counters, last 5 flights newest first; Africa/Cairo times, falls back to UTC without tz data; plain-ASCII output for Windows consoles; `--json`, `--repeat N`, `--flights N`; exit 0/1/2), `make lookup HEX=… [REPEAT=…]` (reads `HBASE_REST_HOST_PORT`, uses `127.0.0.1`). 19 unit tests (`tests/unit/tools/`, fake GET, recorded REST fixtures `tests/fixtures/hbase_rest/`). `tools` added to ruff/black/coverage. RUNBOOK commands, DATA_CONTRACTS §9.1 REST lookups.
+- Acceptance (ARCHITECTURE Phase 4), ×10 demo replay of 2026-12-13 with job 1 on YARN:
+  1. `status 'simple'` → `active master: hbase-master:16000`, `1 live servers`, `0 dead servers`; `get 'adsb:aircraft','40021b'` → `s:callsign VPCDJ`, `s:alt_ft 42975`, `c:positions_today 84` while the replay ran ✅
+  2. `make lookup HEX=40021b REPEAT=10` → `first 170 ms, warm median 34 ms, warm max 50 ms` (< 100 ms warm ✅; the first call includes the new TCP connection and Python start-up path through WSL → Windows port forwarding) ✅
+  3. Restart without duplicates: MiniCluster "second run writes exactly the same rows" + live stop-with-savepoint/resume (4.3); at +25 min 602 flights, 74 closed, 5 aircraft with a 2nd flight (e.g. `06a08d`: QTR50P closed 09:33, QTR60B from 09:54 Cairo), **0 duplicates** ✅
+- Tests: `make test-python` 116 passed (tools 90 % coverage); `make lint-python` clean.
+- Next: tag `phase-4-done`, then Phase 5 (archive job → Parquet on HDFS + Hive). Open items unchanged: ADR-0008 latency (Phase 8), Spark clean near-duplicate rule (Phase 5/6), Grafana v2 ideas (Phase 7), resume Windows Update on 2026-12-20.
 
 ### 2026-12-16 — 4.3 HBase sink + aircraft state + flight sessions ✅
 - Done: `streaming/sinks` `hbase/`: `HBaseRow` (POJO: table, key, event-time timestamp, `family:qualifier` → text), `HBaseSinkConfig` (RPC registry `hbase-master:16000`, 2 MiB buffer, flush 1 s, op timeout 60 s, RPC 10 s, 5 retries), `HBaseSink` (Sink V2; flush + wait on every checkpoint; metrics `hbaseRowsWritten`/`hbaseFlushes`/`hbaseLastFlushMs`), `BufferedHBaseClient` (one `BufferedMutator` per table, background errors fail the task), `Puts`. Dependency `hbase-shaded-client` 2.6.7-hadoop3 (job jar 30 → 100 MB). `realtime-job`: `RowKeys`, `FlightSessionizer` (gap 20 min, origin/destination = airport at first/last report ≤ 3,000 ft), `HBaseStateRules` (state row ≤ 1/10 s, flight row ≤ 1/60 s + start + closed, daily counters as absolute values), `AircraftStateFunction` (keyed 2-input: reports + alerts; event-time gap timer; state TTL 26 h), `HBaseRows`; wired as operator `aircraft-state` → sink `hbase`. Job args + `flink-client` env `HBASE_BOOTSTRAP_SERVERS`, `HBASE_TABLE_*`. ADR-0011. Docs: DATA_CONTRACTS §8 (args, metrics), §9.1 (columns); RUNBOOK §5.3; VERSIONS.
