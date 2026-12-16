@@ -22,7 +22,9 @@ import skyline.adsb.realtime.model.AlertType;
  *   <li><b>Emergency squawk</b> 7500 / 7600 / 7700 → critical, once per episode (again if the code
  *       changes to another emergency code).
  *   <li><b>Rapid descent:</b> {@code baro_rate < −5,000 fpm} on {@value #RAPID_DESCENT_REPORTS}
- *       consecutive reports → warning, once until the rate recovers.
+ *       consecutive reports → warning; then a 10 min cooldown per aircraft. (Re-arming as soon as
+ *       the rate recovers flooded the alerts: real tracks with jumpy altitudes alternate fast and
+ *       normal rates every few seconds, found on the 3.6 YARN run.)
  *   <li><b>Holding pattern:</b> ≥ 360° of turning in one direction within 6 min, in one altitude
  *       band → info; then a 10 min cooldown.
  *   <li><b>Signal lost over water:</b> see {@link #signalLost}; driven by a timer in the function.
@@ -32,6 +34,7 @@ public final class AlertRules {
 
     public static final int RAPID_DESCENT_FPM = -5_000;
     public static final int RAPID_DESCENT_REPORTS = 2;
+    public static final long RAPID_DESCENT_COOLDOWN_MS = 10 * 60_000L;
 
     public static final double HOLDING_TURN_DEG = 360.0;
     public static final long HOLDING_WINDOW_MS = 6 * 60_000L;
@@ -65,8 +68,8 @@ public final class AlertRules {
         // Rapid descent
         if (e.baroRateFpm != null && e.baroRateFpm < RAPID_DESCENT_FPM && !e.onGround) {
             s.rapidReports++;
-            if (s.rapidReports >= RAPID_DESCENT_REPORTS && !s.rapidAlerted) {
-                s.rapidAlerted = true;
+            if (s.rapidReports >= RAPID_DESCENT_REPORTS && e.eventTs >= s.rapidCooldownUntil) {
+                s.rapidCooldownUntil = e.eventTs + RAPID_DESCENT_COOLDOWN_MS;
                 out.add(
                         alert(
                                 AlertType.RAPID_DESCENT,
@@ -79,7 +82,6 @@ public final class AlertRules {
             }
         } else if (e.baroRateFpm != null || e.onGround) {
             s.rapidReports = 0;
-            s.rapidAlerted = false;
         }
 
         // Holding pattern

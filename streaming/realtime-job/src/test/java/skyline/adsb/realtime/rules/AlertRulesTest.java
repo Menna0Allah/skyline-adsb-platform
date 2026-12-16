@@ -60,12 +60,24 @@ class AlertRulesTest {
         assertThat(types(second)).containsExactly("rapid_descent");
         assertThat(second.get(0).severity).isEqualTo("warning");
         assertThat(second.get(0).message).contains("-6000 fpm").contains("35500 ft");
-
         assertThat(feed(TestEvents.at(T0 + 10_000).rate(-6000).enriched())).isEmpty();
-        assertThat(feed(TestEvents.at(T0 + 15_000).rate(null).enriched())).isEmpty(); // unknown
-        assertThat(feed(TestEvents.at(T0 + 20_000).rate(-500).enriched())).isEmpty(); // recovered
-        assertThat(feed(TestEvents.at(T0 + 25_000).rate(-5500).enriched())).isEmpty();
-        assertThat(types(feed(TestEvents.at(T0 + 30_000).rate(-5500).enriched())))
+    }
+
+    /** Jumpy altitudes alternate fast and normal rates (seen in real traffic): one alert. */
+    @Test
+    void rapidDescentHasTenMinuteCooldown() {
+        long ts = T0;
+        int alerts = 0;
+        for (int i = 0; i < 40; i++, ts += 5_000) { // 200 s of -9000, -9000, +2000, ...
+            int rate = i % 3 == 2 ? 2000 : -9000;
+            alerts += feed(TestEvents.at(ts).rate(rate).enriched()).size();
+        }
+        assertThat(alerts).isEqualTo(1);
+
+        long afterCooldown = T0 + 5_000 + AlertRules.RAPID_DESCENT_COOLDOWN_MS;
+        feed(TestEvents.at(afterCooldown).rate(-500).enriched());
+        assertThat(feed(TestEvents.at(afterCooldown + 5_000).rate(-5500).enriched())).isEmpty();
+        assertThat(types(feed(TestEvents.at(afterCooldown + 10_000).rate(-5500).enriched())))
                 .containsExactly("rapid_descent");
     }
 

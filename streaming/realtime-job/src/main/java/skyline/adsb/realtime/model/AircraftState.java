@@ -30,7 +30,9 @@ public class AircraftState {
 
     // --- rapid descent ---
     public int rapidReports;
-    public boolean rapidAlerted;
+
+    /** No new rapid-descent alert before this event time (epoch ms). */
+    public long rapidCooldownUntil;
 
     // --- holding pattern ---
     public String holdBand;
