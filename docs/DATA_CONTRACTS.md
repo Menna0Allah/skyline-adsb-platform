@@ -222,6 +222,7 @@ Example (Cessna 208, `a0a7e4`):
 | Duplicates across instances | the same day exists in prod-0 and staging-0 (and partially in mlatonly-0). Deduplicate on `event_id` (CLAUDE.md §7). Prefer prod-0 |
 | Incomplete release | if a release has < 1,000 trace files (proposed threshold; a normal day has ~60k), treat it as missing (sensor keeps waiting / DAG fails with an alert) |
 | Large files | stream the tar (`tar` / Python `tarfile` in stream mode); never extract the 3+ GB day to disk in full |
+| Spark parallelism | `ingest_official --shards N`: N tasks each stream the whole tar and parse only the traces with `crc32(hex) % N` = their number (ADR-0014) |
 
 ### 2.6 Fixtures (`tests/fixtures/traces/`)
 
@@ -695,7 +696,7 @@ only the metadata, never the files. Paths come from `${hivevar:data_root}` (defa
 | `raw_live_positions` | `/data/raw/live` | `dt`, `hour` (UTC of `event_ts`) | Flink job 2 (5.1) | §10.1 |
 | `raw_live_invalid` | `/data/raw/live_invalid` | `dt`, `hour` (UTC of Kafka time) | Flink job 2 (5.1) | §10.2 |
 | `raw_official_positions` | `/data/raw/official` | `dt`, `instance` (e.g. `prod-0`) | Spark `ingest_official` (6) | event v1 fields (§3.4 mapping, `event_ts` = original time) + `ingest_ts`; no `schema_version`, `source`, Kafka columns |
-| `clean_positions` | `/data/clean/positions` | `dt` | Spark `clean_positions` (6) | event v1 position fields + `origin` (`official` \| `live`); deduped by `event_id` + near-duplicate rule (ADR-0010), official preferred |
+| `clean_positions` | `/data/clean/positions` | `dt` | Spark `clean_positions` (6) | event v1 position fields + `origin` (`official` \| `live`); deduped by `event_id` + near-duplicate rule (ADR-0010), official preferred; §11.1 |
 | `flights` | `/data/curated/flights` | `dt` (UTC of `start_ts`) | Spark `build_flights` (6) | `flight_key` (`hex#start_ts`), `hex`, `callsign`, `registration`, `aircraft_type`, `airline_icao`, `start_ts`, `end_ts`, `duration_s`, `positions`, `max_alt_ft`, `first_/last_lat/lon`, `origin_icao`, `destination_icao`, `is_military`, `had_emergency`; gap rule 20 min as in HBase (ADR-0011) |
 | `daily_kpis` | `/data/curated/daily_kpis` | `dt` | Spark `daily_kpis` (6) | `metric`, `dimension`, `value` (double), `computed_at`: long format = InfluxDB `adsb_daily`/`daily_kpis` (ARCHITECTURE §3.8) |
 | `dq_results` | `/data/quality/results` | `dt` | `batch/quality` (6) | `run_id`, `check_name`, `target_table`, `observed`, `threshold`, `comparator`, `passed`, `severity` (`error` \| `warn`), `details`, `checked_at` |
@@ -709,6 +710,27 @@ Partitions are not discovered automatically: a new `dt=/hour=` folder is visible
 (`make hive-partitions` = `MSCK REPAIR TABLE … ADD PARTITIONS`, task 5.4; Airflow `adsb_hourly_partitions` from Phase 6).
 The open hour's folder can be registered early: Hive skips hidden `.part-…inprogress…` files, so rows appear as
 Flink checkpoints commit them. Phase 6 Spark jobs register the partitions they write themselves.
+
+### 11.1 How `raw_official_positions` and `clean_positions` are built (task 6.2a, ADR-0014)
+
+`ingest_official --dt D --instance I` reads release `v<D>-planes-readsb-<I>.tar[.aa…]` under `/data/archive`, maps
+each trace row with the replayer's code (§3.4) and keeps rows inside `REGION_BBOX`. Here `event_ts` = the original
+position time (`timestamp + offset`), and `event_id` is computed from it (§3.2). A release with < 1,000 trace files
+fails the job and writes nothing (§2.5). Output: `raw/official/dt=D/instance=I`, one Snappy Parquet file sorted by
+`hex, event_ts`; a re-run replaces only that partition.
+
+`clean_positions --dt D` (UTC day of `event_ts`):
+
+| Step | Rule |
+|---|---|
+| Official input | `raw/official` partitions `dt` ∈ {D-1, D, D+1}, every instance, rows with `event_ts` on day D |
+| Live input | `raw/live/dt=D`, `source` ∈ {`live`, `receiver`}. **`replay` rows are left out** (copies of the archive, ADR-0014) |
+| Rule 1, exact | one row per `(hex, event_id)`. Kept copy: official before live; prod-0 → staging-0 → mlatonly-0 → others |
+| Rule 2, near-duplicate | per `hex` in `event_ts` order: same `lat` **and** `lon` as the last *kept* row and `event_ts` ≤ 2,000 ms later → dropped (ADR-0010, as in Flink `DedupeRule`) |
+| Output | `clean/positions/dt=D`, one file sorted by `hex, event_ts`; `origin` = `official` \| `live` |
+
+Each run prints one line `adsb-job <name>: {…counts…}` in the driver log (`make spark-logs`): for `clean_positions`
+`in_official`, `in_live`, `dropped_exact`, `dropped_near`, `kept`, `kept_official`, `kept_live`, `aircraft`.
 
 Duplicate checks on the raw live table: `count(*) = count(DISTINCT kafka_partition, kafka_offset)` (archiver wrote
 each record once); `count(DISTINCT event_id)` is lower when an event reached Kafka twice (kept on purpose).

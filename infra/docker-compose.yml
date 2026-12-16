@@ -70,6 +70,8 @@ x-airflow: &airflow
     TZ: UTC
     # HDFS/YARN identity of the Spark jobs (owner of /data, /user/hadoop), as for the Flink jobs
     HADOOP_USER_NAME: hadoop
+    # Region of ingest_official, passed to the job's driver (adsb_lib.spark, ADR-0014)
+    REGION_BBOX: ${REGION_BBOX:?set in .env}
     # yarn-site.xml placeholders, rendered by infra/scripts/client-entrypoint.sh
     YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
     YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
@@ -101,6 +103,7 @@ x-airflow: &airflow
   volumes:
     - ../dags:/opt/airflow/dags:ro
     - ../batch:/opt/adsb/batch:ro                                # Spark jobs, submitted by the DAGs
+    - ../ingestion:/opt/adsb/ingestion:ro                        # trace mapping, packed into the code zip
     - ./config/hadoop:/opt/adsb/conf/hadoop:ro                   # rendered into HADOOP_CONF_DIR
     - ./config/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
     - *adsb-scripts
@@ -220,6 +223,8 @@ services:
       - *hadoop-conf
       - *adsb-scripts
       - nodemanager:/hadoop/yarn
+      # Spark ingest_official reads the archive tars here (executors run in this container, ADR-0014)
+      - ../data/archive:/data/archive:ro
     ports:
       - "127.0.0.1:8042:8042"   # web UI (container logs)
     # Daemon heap + the whole YARN job pool (YARN_NM_MEMORY_MB): job containers run in here.
@@ -752,6 +757,7 @@ services:
     environment:
       TZ: UTC
       HADOOP_USER_NAME: hadoop
+      REGION_BBOX: ${REGION_BBOX:?set in .env}
       YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
       YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
       YARN_MAX_ALLOCATION_MB: ${YARN_MAX_ALLOCATION_MB:?set in .env}
@@ -760,6 +766,7 @@ services:
       - ./config/spark/spark-defaults.conf:/opt/spark/conf/spark-defaults.conf:ro
       - *adsb-scripts
       - ../batch:/opt/adsb/batch:ro
+      - ../ingestion:/opt/adsb/ingestion:ro
     mem_limit: ${SPARK_CLIENT_MEM_LIMIT:-1g}
 
 networks:

@@ -70,7 +70,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make replay DATE=2026-12-13 SPEED=10` | Replays the prepared day into the spool. Options: `SCENARIO=demo` (7700, rapid descent, holding at +2/+5/+8 min), `START=08:00` (UTC time of day), `DURATION=300` (s), `LOOP=1`, `DETACH=1` (background; stop with `make replay-stop`) |
 | `make poll SOURCE_MODE=live CALLS=5` | Live adsb.lol poller (refuses unless `SOURCE_MODE=live`; counts every call against the persisted daily budget). **Ask the owner first** |
 | `make ingest-check` | Spool line count vs Kafka message count + Flume counters; exit 0 if they differ by ≤ 1 % |
-| `make test` / `make lint` / `make format` | Python **and** Java: `test-python` (pytest + coverage in the `adsb/ingestion-dev` image) + `test-java` (`mvn -f streaming/pom.xml -B verify`: unit + MiniCluster tests, shaded jars, spotless check); `lint-*` / `format-*` likewise (ruff + black, spotless). Java uses the WSL JDK 17 + Maven 3.9 |
+| `make test` / `make lint` / `make format` | Python **and** Java: `test-python` (pytest + coverage in the `adsb/ingestion-dev` image) + `test-batch` (PySpark tests in Spark local mode, `adsb/spark-dev` image: Spark 4.3 + Python 3.12 from `adsb/hadoop` + pytest; ≈ 1 min) + `test-java` (`mvn -f streaming/pom.xml -B verify`: unit + MiniCluster tests, shaded jars, spotless check); `lint-*` / `format-*` likewise (ruff + black, spotless). Java uses the WSL JDK 17 + Maven 3.9 |
 | `make test-influx` | Live check of the InfluxDB sink's HTTP client against the running InfluxDB (after `make influx-setup`): write + re-send overwrites, 400 → dropped, 401 / read-only token → fatal, unreachable → retried. Writes a few `it_check` points into `adsb_live` |
 | `make submit-realtime` | Builds the job jar (WSL Maven) and submits **Flink job 1** to YARN in application mode from the one-off `flink-client` container (`adsb/flink-client:2.2.2`, built on first use). Ships `reference-data/` and `infra/config/flink/config.yaml`; waits until the job is RUNNING (≈ 30 s) and prints the Flink UI link. Refuses if the job is already on YARN. `FROM=<savepoint or chk-N path>` restores state |
 | `make status-realtime` | YARN state, Flink job state, checkpoint counts and the latest checkpoint (duration, size, HDFS path), and the job counters since it started (`eventsValid`, `dlq_<reason>`, `dedupeDroppedId/Near`, `alertsRaised`). Exit 1 if not running |
@@ -86,7 +86,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make spark-init` | Uploads Spark's jars once as `hdfs:///spark/jars/spark-4.3.0-jars.zip` (`spark.yarn.archive`; otherwise every submit uploads ≈ 300 MB). Idempotent, `FORCE=1` replaces it. Needs `/spark/jars` (`make hdfs-init`) |
 | `make spark-pi` | SparkPi on YARN in cluster mode from the one-off `spark-client` container: prints `Submitted application …`, `final status: SUCCEEDED` and `Pi is roughly 3.14…` (from the aggregated YARN logs) |
 | `make spark-smoke` | `batch/jobs/smoke.py` on YARN: prints `smoke: {…}` (Spark, Hadoop client, Java, driver and executor Python, Parquet rows) and `smoke: OK`. Fails if driver/executor Python differ or are < 3.11, or the HDFS Parquet round trip fails |
-| `make spark-submit JOB=batch/jobs/<job>.py ARGS="…"` | Any batch job by hand (same settings as Airflow: `infra/config/spark/spark-defaults.conf`) |
+| `make spark-submit JOB=batch/jobs/<job>.py ARGS="…"` | Any batch job by hand (same settings as Airflow: `infra/config/spark/spark-defaults.conf`; code zip via `--py-files` and `REGION_BBOX` added, ADR-0014). Ends with the job's `adsb-job <name>: {counts}` line. E.g. `JOB=batch/jobs/ingest_official.py ARGS="--dt 2026-12-13 --instance prod-0"`, `JOB=batch/jobs/clean_positions.py ARGS="--dt 2026-12-13"` (DATA_CONTRACTS §11.1); then `make hive-partitions TABLES="raw_official_positions clean_positions"` |
 | `make spark-logs APP=application_…` | stdout of every container of a finished application (`yarn logs`). In cluster mode the driver's prints end up here, not in Airflow's task log |
 | `make airflow CMD="…"` | Airflow CLI in the scheduler, e.g. `CMD="dags list"`, `CMD="dags test adsb_smoke"` |
 | `make airflow-check` | Airflow version + the spark/hive/slack providers, no DAG import errors, HiveServer2 `show databases` contains `adsb`, `spark_default` = yarn/cluster: `check … OK` per line, `airflow-check: all checks OK` |
@@ -176,6 +176,8 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
   `make stop-archive` (and `make stop-realtime` if job 1 runs) → `make down` → `make build` →
   `make up PROFILE=batch` → `make hdfs-init` (adds `/spark/jars`) → `make spark-init` →
   `make submit-archive FROM=<savepoint>`.
+- Task 6.2a adds read-only mounts (archive into the NodeManager, `ingestion/` into Airflow and `spark-client`). The
+  NodeManager must be recreated once: `make stop-archive` → `make up PROFILE=batch` → `make submit-archive FROM=<savepoint>`.
 - Airflow runs on the existing Postgres database `airflow` (created in Phase 1); the api-server migrates its schema
   on every start (`_AIRFLOW_DB_MIGRATE`, idempotent). DAGs start **paused**.
 

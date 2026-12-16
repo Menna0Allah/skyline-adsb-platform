@@ -9,21 +9,56 @@ Every Spark task of every DAG is built here, so they all behave the same:
   the task polls the ResourceManager REST API (``/ws/v1/cluster/apps/<id>``) until the job
   finishes. No ``spark-submit`` JVM stays in the scheduler container for the length of the job;
 - ``durable`` (the provider's default): the YARN application id is saved before polling, so a retry
-  after a scheduler restart reconnects to the running job instead of starting it a second time.
+  after a scheduler restart reconnects to the running job instead of starting it a second time;
+- the code the job imports (``batch/``, parts of ``ingestion/``) is zipped just before the submit
+  and shipped with ``--py-files``; ``REGION_BBOX`` is passed to the driver's environment (ADR-0014).
 
 The driver's output is in the YARN logs, not in the Airflow task log: ``make spark-logs APP=…``.
 """
 
 from __future__ import annotations
 
+import os
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
 from typing import Any
 
 from airflow.providers.apache.spark.operators.spark_submit import SparkSubmitOperator
 
-BATCH_DIR = "/opt/adsb/batch"
+CODE_ROOT = "/opt/adsb"
+BATCH_DIR = f"{CODE_ROOT}/batch"
 SPARK_CONN_ID = "spark_default"
 # The provider polls at least every 10 s in this mode; 15 s keeps the ResourceManager quiet.
 STATUS_POLL_INTERVAL_S = 15
+
+
+class AdsbSparkSubmitOperator(SparkSubmitOperator):
+    """``SparkSubmitOperator`` that packs the job's code zip right before submitting it."""
+
+    def execute(self, context: Any) -> None:
+        fd, name = tempfile.mkstemp(prefix="adsb-code-", suffix=".zip")
+        os.close(fd)
+        zip_path = Path(name)
+        try:
+            subprocess.run(
+                [
+                    sys.executable,
+                    f"{BATCH_DIR}/common/codezip.py",
+                    "--root",
+                    CODE_ROOT,
+                    "--out",
+                    str(zip_path),
+                ],
+                check=True,
+            )
+            self.py_files = str(zip_path)
+            self._hook = None  # built again in execute(), now with py_files
+            super().execute(context)
+        finally:
+            # spark-submit has uploaded it to the YARN staging folder by now
+            zip_path.unlink(missing_ok=True)
 
 
 def spark_job(
@@ -33,11 +68,14 @@ def spark_job(
     **kwargs: Any,
 ) -> SparkSubmitOperator:
     """Spark task for ``batch/jobs/<job>.py``; ``kwargs`` go to ``SparkSubmitOperator``."""
-    return SparkSubmitOperator(
+    conf = {"spark.yarn.appMasterEnv.REGION_BBOX": os.environ.get("REGION_BBOX", "")}
+    conf.update(kwargs.pop("conf", None) or {})
+    return AdsbSparkSubmitOperator(
         task_id=task_id,
         conn_id=SPARK_CONN_ID,
         application=f"{BATCH_DIR}/jobs/{job}.py",
         application_args=application_args or [],
+        conf=conf,
         name=f"adsb-{job.replace('_', '-')}",
         yarn_track_via_rm_api=True,
         status_poll_interval=STATUS_POLL_INTERVAL_S,

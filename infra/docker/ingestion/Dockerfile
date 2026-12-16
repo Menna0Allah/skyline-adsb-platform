@@ -1,6 +1,8 @@
 # Poller + replayer image (and, with --target dev, the Python test/lint image).
 # Build context = repo root (see infra/docker-compose.yml); Dockerfile.dockerignore keeps it small.
-FROM python:3.12.16-slim-bookworm AS runtime
+# base: Python + runtime dependencies, no code. Both targets build on it, so a code change never
+# re-runs a pip install (the dev image used to re-download every tool after each code change).
+FROM python:3.12.16-slim-bookworm AS base
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -15,15 +17,17 @@ RUN groupadd --gid 1000 adsb && useradd --uid 1000 --gid adsb --create-home adsb
 WORKDIR /app
 COPY ingestion/requirements.txt ingestion/requirements.txt
 RUN pip install -r ingestion/requirements.txt
+
+# --- runtime: poller + replayer ---
+FROM base AS runtime
 COPY ingestion/ ingestion/
 
 USER adsb
 ENTRYPOINT ["python", "-m"]
 CMD ["ingestion.replayer", "--help"]
 
-# --- dev: + pytest, coverage, ruff, black. The repo is bind-mounted at /app when it runs. ---
-FROM runtime AS dev
-USER root
+# --- dev: + pytest, coverage, ruff, black. No code inside: the repo is bind-mounted at /app. ---
+FROM base AS dev
 COPY ingestion/requirements-dev.txt ingestion/requirements-dev.txt
 RUN pip install -r ingestion/requirements-dev.txt
 USER adsb

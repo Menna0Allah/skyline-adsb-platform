@@ -13,33 +13,11 @@ from typing import Literal
 from pydantic import Field, field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+# BBox lives in ingestion.common.geo (stdlib only, also used by the Spark jobs) and is re-exported
+# here, so `from ingestion.common.config import BBox` keeps working.
+from ingestion.common.geo import BBox
 
-@dataclass(frozen=True)
-class BBox:
-    """Region bounding box in degrees (``REGION_BBOX=min_lat,min_lon,max_lat,max_lon``)."""
-
-    min_lat: float
-    min_lon: float
-    max_lat: float
-    max_lon: float
-
-    @classmethod
-    def parse(cls, text: str) -> BBox:
-        parts = [float(p) for p in text.split(",")]
-        if len(parts) != 4:
-            raise ValueError(f"REGION_BBOX needs 4 numbers, got {text!r}")
-        box = cls(*parts)
-        if not (box.min_lat < box.max_lat and box.min_lon < box.max_lon):
-            raise ValueError(f"REGION_BBOX min must be < max, got {text!r}")
-        return box
-
-    def contains(self, lat: float | None, lon: float | None) -> bool:
-        if lat is None or lon is None:
-            return False
-        return self.min_lat <= lat <= self.max_lat and self.min_lon <= lon <= self.max_lon
-
-    def __str__(self) -> str:
-        return f"{self.min_lat},{self.min_lon},{self.max_lat},{self.max_lon}"
+__all__ = ["BBox", "IngestSettings", "PollerSettings", "QueryPoint", "ReplayerSettings"]
 
 
 @dataclass(frozen=True)

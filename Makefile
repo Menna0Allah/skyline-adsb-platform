@@ -17,6 +17,10 @@ COMPOSE_PROJECT ?= adsb
 PY_DEV_IMAGE := adsb/ingestion-dev:0.1
 PY_DEV_BUILD := docker build -q --target dev -t $(PY_DEV_IMAGE) -f infra/docker/ingestion/Dockerfile . >/dev/null
 PY_DEV_RUN   := docker run --rm -v "$(CURDIR):/app" -w /app -e COVERAGE_FILE=/tmp/.coverage $(PY_DEV_IMAGE)
+# PySpark tests: Spark 4.3 local mode on Python 3.12 (needs adsb/hadoop built: make build)
+SPARK_DEV_IMAGE := adsb/spark-dev:4.3.0
+SPARK_DEV_BUILD := docker build -q -t $(SPARK_DEV_IMAGE) -f infra/docker/spark-dev/Dockerfile infra/docker/spark-dev >/dev/null
+SPARK_DEV_RUN   := docker run --rm -v "$(CURDIR):/app" -w /app $(SPARK_DEV_IMAGE)
 
 # Java (Flink jobs) builds with the WSL host's JDK 17 + Maven 3.9 (RUNBOOK §1).
 MVN := mvn -f streaming/pom.xml -B
@@ -28,7 +32,7 @@ endef
 .PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
-        reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
+        reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
 	@grep -E '^[a-zA-Z_-]+:.*?## ' $(MAKEFILE_LIST) | awk 'BEGIN {FS = ":.*?## "}; {printf "  \033[36m%-16s\033[0m %s\n", $$1, $$2}'
@@ -189,11 +193,15 @@ lookup: env-check ## Latest state + last 5 flights of one aircraft from HBase RE
 reference-data: ## Download enrichment reference data (~16 MB, idempotent; FORCE=1 to refresh)
 	@bash reference-data/download.sh
 
-test: test-python test-java ## Run all unit tests (Python + Java)
+test: test-python test-batch test-java ## Run all unit tests (Python, PySpark, Java)
 
 test-python: ## Python unit tests (in the ingestion dev image)
 	$(PY_DEV_BUILD)
-	$(PY_DEV_RUN) pytest --cov --cov-report=term-missing:skip-covered
+	$(PY_DEV_RUN) pytest --cov --cov-report=term-missing:skip-covered --ignore=tests/unit/batch
+
+test-batch: ## PySpark unit tests (Spark local mode, Python 3.12; batch/)
+	$(SPARK_DEV_BUILD)
+	$(SPARK_DEV_RUN) pytest tests/unit/batch
 
 test-java: ## Java: compile, unit + MiniCluster tests, shaded jars, format check (mvn verify)
 	$(MVN) verify

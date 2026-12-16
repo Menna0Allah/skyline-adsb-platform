@@ -1,6 +1,6 @@
 """Archive trace (``trace_full_<hex>.json``) → position event v1 (DATA_CONTRACTS §2.3–2.5, §3.4).
 
-Pure functions, no I/O, so they are easy to test and could be reused by Spark ``ingest_official``.
+Pure functions, no I/O, standard library only: reused by Spark ``ingest_official`` (ADR-0014).
 
 A *template* is an event without the time fields that depend on when it is replayed
 (``event_ts``, ``ingest_ts``, ``event_id``). :func:`finalize` adds them.
@@ -11,8 +11,8 @@ from __future__ import annotations
 from collections.abc import Iterator
 from typing import Any
 
-from ingestion.common.config import BBox
-from ingestion.common.event import SCHEMA_VERSION, make_event_id
+from ingestion.common.geo import BBox
+from ingestion.common.ids import SCHEMA_VERSION, make_event_id
 from ingestion.common.mapping import blank_to_none, map_altitude, map_track, round_int
 
 # Trace row columns (DATA_CONTRACTS §2.4)

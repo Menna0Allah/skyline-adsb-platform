@@ -11,18 +11,29 @@ them, so the Flink job can route them to the DLQ with an ``error_reason`` (ARCHI
 
 from __future__ import annotations
 
-import hashlib
 import json
 from pathlib import Path
 from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-SCHEMA_VERSION = 1
-SCHEMA_PATH = Path(__file__).parent / "schemas" / "position_event.v1.schema.json"
+# These live in ingestion.common.ids (stdlib only, also used by the Spark jobs) and are re-exported
+# here, so `from ingestion.common.event import make_event_id` keeps working.
+from ingestion.common.ids import MIN_EPOCH_MS, SCHEMA_VERSION, make_event_id
 
-# Lower bound for every epoch-ms timestamp: 2000-01-01T00:00:00Z.
-MIN_EPOCH_MS = 946_684_800_000
+__all__ = [
+    "FIELD_ORDER",
+    "MIN_EPOCH_MS",
+    "SCHEMA_PATH",
+    "SCHEMA_VERSION",
+    "PositionEvent",
+    "load_canonical_schema",
+    "make_event_id",
+    "to_json_line",
+    "validate_event",
+]
+
+SCHEMA_PATH = Path(__file__).parent / "schemas" / "position_event.v1.schema.json"
 
 Source = Literal["live", "replay", "receiver"]
 Emergency = Literal[
@@ -62,12 +73,6 @@ class PositionEvent(BaseModel):
 
 # Wire order of the fields, used by to_json_line so every producer writes identical lines.
 FIELD_ORDER: tuple[str, ...] = tuple(PositionEvent.model_fields)
-
-
-def make_event_id(hex_: str, event_ts: int, lat: float, lon: float) -> str:
-    """sha1 of ``<hex>|<event_ts>|<lat %.6f>|<lon %.6f>`` (DATA_CONTRACTS §3.2)."""
-    canonical = f"{hex_}|{event_ts}|{lat:.6f}|{lon:.6f}"
-    return hashlib.sha1(canonical.encode("utf-8")).hexdigest()
 
 
 def validate_event(event: dict[str, Any]) -> str | None:

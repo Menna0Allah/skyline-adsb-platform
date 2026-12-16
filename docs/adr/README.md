@@ -18,5 +18,6 @@ alternatives considered. A decision changes only through a new ADR that supersed
 | [0011](0011-hbase-idempotent-writes-and-flight-sessions.md) | HBase writes are idempotent Puts at event time; flight sessions live in the realtime job | Accepted |
 | [0012](0012-hive-catalog-tez-local-hiveserver2.md) | Hive is the catalog; HiveServer2 runs its queries in Tez local mode | Accepted |
 | [0013](0013-spark-cluster-mode-python-3-12-on-yarn.md) | Spark runs in YARN cluster mode on a portable Python 3.12; Airflow only submits | Accepted |
+| [0014](0014-batch-inputs-replay-excluded-sharded-tar-read.md) | Batch inputs: replayed rows left out, archive tar read in shards, backfill = days on disk | Accepted |
 
 Template: `# ADR-NNNN: Title` · Status · Date · Deciders · **Context** · **Decision** · **Consequences** · **Alternatives considered**.
