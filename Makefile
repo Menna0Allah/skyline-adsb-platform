@@ -8,6 +8,7 @@ SHELL := /bin/bash
 PROFILE ?= core
 DATE    ?=
 SPEED   ?= 10
+FROM    ?=
 
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 COMPOSE_PROJECT ?= adsb
@@ -25,7 +26,7 @@ define todo
 endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init smoke-core logs lint-infra \
-        submit-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
+        submit-realtime stop-realtime status-realtime submit-archive replay-prepare replay replay-stop poll ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -38,7 +39,7 @@ env-check:
 	   grep -qE '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=(change-me)?\r?$$' .env; then \
 	  echo "Set INFLUXDB_ADMIN_PASSWORD and INFLUXDB_ADMIN_TOKEN in .env first (token: openssl rand -hex 32)" >&2; exit 1; fi
 
-build: env-check ## Build all custom images (Hadoop, Flume, ingestion)
+build: env-check ## Build all custom images (Hadoop, Flume, ingestion, flink-client)
 	$(COMPOSE) --profile '*' build
 
 # Core services have no profile, so they always start; PROFILE adds a group on top.
@@ -74,8 +75,15 @@ lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compos
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) -s bash ingestion/flume/flume-env.sh
 	$(COMPOSE) config -q && echo "compose file: valid"
 
-submit-realtime: ## Build + submit Flink job 1 (realtime-metrics) to YARN
-	$(call todo,Phase 3)
+submit-realtime: env-check ## Build + submit Flink job 1 (realtime-metrics) to YARN [FROM=<savepoint path>]
+	$(MVN) -q -pl realtime-job -am package -DskipTests
+	$(COMPOSE) run --rm -e FROM="$(FROM)" flink-client bash /opt/adsb/scripts/flink-job.sh submit realtime
+
+stop-realtime: env-check ## Stop Flink job 1 with a savepoint (prints the path to resume from)
+	$(COMPOSE) run --rm flink-client bash /opt/adsb/scripts/flink-job.sh stop realtime
+
+status-realtime: env-check ## Flink job 1: YARN state, job state, checkpoint statistics
+	$(COMPOSE) run --rm flink-client bash /opt/adsb/scripts/flink-job.sh status realtime
 
 submit-archive: ## Build + submit Flink job 2 (hdfs-archiver) to YARN
 	$(call todo,Phase 5)

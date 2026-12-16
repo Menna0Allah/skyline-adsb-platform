@@ -369,6 +369,44 @@ services:
       - poller-state:/var/lib/adsb-poller   # request budget survives restarts
     mem_limit: ${INGEST_MEM_LIMIT:?set in .env}
 
+  # --- Flink job client (Phase 3) ----------------------------------------------
+  # One-off container that submits, stops and inspects Flink jobs on YARN (application mode):
+  #   make submit-realtime [FROM=<savepoint>]   make stop-realtime   make status-realtime
+  # The jobs themselves run in YARN containers inside `nodemanager`, on its JDK 17.
+  flink-client:
+    image: adsb/flink-client:2.2.2
+    build:
+      context: ./docker/flink-client
+    profiles: [tools]
+    networks: [adsb]
+    user: flink
+    environment:
+      TZ: UTC
+      HADOOP_USER_NAME: hadoop            # HDFS/YARN identity of the jobs (owner of /flink, /user/hadoop)
+      # yarn-site.xml placeholders (resolved by the Hadoop client itself)
+      YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
+      YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
+      YARN_MAX_ALLOCATION_MB: ${YARN_MAX_ALLOCATION_MB:?set in .env}
+      # Job settings, passed to the job by infra/scripts/flink-job.sh
+      KAFKA_BOOTSTRAP_SERVERS: ${KAFKA_BOOTSTRAP_SERVERS:?set in .env}
+      KAFKA_TOPIC_RAW: ${KAFKA_TOPIC_RAW:?set in .env}
+      KAFKA_TOPIC_DLQ: ${KAFKA_TOPIC_DLQ:?set in .env}
+      KAFKA_TOPIC_ALERTS: ${KAFKA_TOPIC_ALERTS:?set in .env}
+      INFLUXDB_URL: ${INFLUXDB_URL:?set in .env}
+      INFLUXDB_ORG: ${INFLUXDB_ORG:?set in .env}
+      INFLUXDB_BUCKET_LIVE: ${INFLUXDB_BUCKET_LIVE:?set in .env}
+      INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:?run make influx-setup}
+      WINDOW_SIZE_S: ${WINDOW_SIZE_S:?set in .env}
+      WINDOW_SLIDE_S: ${WINDOW_SLIDE_S:?set in .env}
+      WATERMARK_OUT_OF_ORDERNESS_S: ${WATERMARK_OUT_OF_ORDERNESS_S:?set in .env}
+    volumes:
+      - ./config/hadoop:/opt/adsb/conf/hadoop:ro                # HADOOP_CONF_DIR (core-site, yarn-site)
+      - ./config/flink/config.yaml:/opt/flink/conf/config.yaml:ro
+      - *adsb-scripts
+      - ../streaming/realtime-job/target:/opt/adsb/jobs/realtime-job:ro   # built by make submit-realtime
+      - ../reference-data:/opt/adsb/reference-data:ro           # shipped to the job (make reference-data)
+    mem_limit: ${FLINK_CLIENT_MEM_LIMIT:?set in .env}
+
 networks:
   adsb:
     name: ${COMPOSE_PROJECT_NAME:-adsb}-net

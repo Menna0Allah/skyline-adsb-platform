@@ -1,0 +1,43 @@
+# Flink 2.2 configuration for jobs submitted to YARN by infra/scripts/flink-job.sh.
+# Mounted into the flink-client container as /opt/flink/conf/config.yaml; the client ships it to
+# the JobManager and TaskManager containers. Keys verified against Flink 2.2.2 (2.x names).
+# Per-job values (application name, ship files, secrets) are passed with -D by flink-job.sh.
+
+# --- Containers on YARN -------------------------------------------------------------------------
+# Hadoop daemons run on JDK 11; Flink containers select the image's second JDK (VERSIONS.md D3).
+containerized.master.env.JAVA_HOME: /opt/jdk-17
+containerized.taskmanager.env.JAVA_HOME: /opt/jdk-17
+containerized.master.env.TZ: UTC
+containerized.taskmanager.env.TZ: UTC
+# The job jar is loaded only by Flink's (child-first) job classloader. With the default (ORDER) YARN
+# also puts it on the system classpath, so classes such as the Kafka client exist twice and the job
+# fails with "LinkageError: loader constraint violation" (seen on the first submit, 2026-12-16).
+yarn.classpath.include-user-jar: DISABLED
+# A failed JobManager is restarted once by YARN. Without HA it restarts from the Kafka offsets
+# committed by the last checkpoint, with empty state (RUNBOOK §5).
+yarn.application-attempts: 2
+
+# --- Memory (one job ≈ 2.5 GB of the 6 GB YARN pool, RUNBOOK §4.3) -----------------------------
+jobmanager.memory.process.size: 1024m
+taskmanager.memory.process.size: 1536m
+# State is small (per-aircraft values, windows of 1 min): give RocksDB 25 % instead of 40 %, and
+# the rest to the heap, which holds the enrichment indexes (one copy per slot).
+taskmanager.memory.managed.fraction: 0.25
+taskmanager.numberOfTaskSlots: 2
+parallelism.default: 2
+
+# --- State and checkpoints (ARCHITECTURE §3.3 step 9) -------------------------------------------
+# Interval (60 s) and mode (exactly-once) are set in the job code; storage lives here.
+state.backend.type: rocksdb
+execution.checkpointing.incremental: true
+execution.checkpointing.dir: hdfs://namenode:8020/flink/checkpoints
+execution.checkpointing.savepoint-dir: hdfs://namenode:8020/flink/savepoints
+execution.checkpointing.externalized-checkpoint-retention: RETAIN_ON_CANCELLATION
+execution.checkpointing.num-retained: 2
+
+# --- Failure handling ---------------------------------------------------------------------------
+restart-strategy.type: exponential-delay
+jobmanager.execution.failover-strategy: region
+
+# --- Java 17 module access (copied from the flink:2.2.2-java17 default config) ------------------
+env.java.opts.all: --add-exports=java.rmi/sun.rmi.registry=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.text=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.locks=ALL-UNNAMED
