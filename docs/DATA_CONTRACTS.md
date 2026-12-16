@@ -398,7 +398,7 @@ node (ADR-0002). Auto-creation of topics is **off**, so a typo in a client fails
 |---|---|---|---|---|---|---|
 | `adsb.positions.raw` | 6 | `hex` | position event v1 (§3), JSON | 604800000 (7 d) | Flume Kafka sink | Flink job 1 (`realtime-metrics`), Flink job 2 (`hdfs-archiver`) |
 | `adsb.positions.dlq` | 3 | `hex` or null | DLQ record (§3.7), JSON | 1209600000 (14 d) | Flink jobs, poller/replayer | none (inspected by hand / dashboards) |
-| `adsb.alerts` | 3 | `hex` | alert event (defined in Phase 3), JSON | 2592000000 (30 d) | Flink job 1 (exactly-once) | Grafana annotations, future consumers |
+| `adsb.alerts` | 3 | `hex` | alert event (defined in Phase 3), JSON | 2592000000 (30 d) | Flink job 1 (exactly-once) | future consumers (Grafana reads the same alerts from the InfluxDB `alerts` measurement) |
 
 Settings on every topic: `cleanup.policy=delete`, `compression.type=producer`, `replication.factor=1`,
 `min.insync.replicas=1`.
@@ -503,6 +503,8 @@ Verified against a real InfluxDB 2.7.12 by `HttpInfluxWriteClientLiveTest` (`mak
 | admin's Token | `INFLUXDB_ADMIN_TOKEN` | operator (all); setup only, never given to jobs or Grafana |
 | `adsb-pipelines-write` | `INFLUXDB_TOKEN` | write `adsb_live`, write `adsb_daily` |
 | `adsb-grafana-read` | `INFLUXDB_GRAFANA_TOKEN` | read `adsb_live`, read `adsb_daily` |
+
+Grafana's datasource (`dashboards/provisioning/datasources/influxdb.yaml`, uid `influxdb-adsb`, Flux) uses `INFLUXDB_GRAFANA_TOKEN`: dashboards can read both buckets and write nothing.
 
 ---
 

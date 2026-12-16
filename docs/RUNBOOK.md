@@ -56,7 +56,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 
 | Command | What it does |
 |---|---|
-| `make up PROFILE=core` | Builds the Hadoop image if needed, starts the core services, **waits until all are healthy** (max 5 min) |
+| `make up PROFILE=core` | Builds missing images, starts the core services, **waits until all are healthy** (max 5 min). Does **not** rebuild existing images: a rebuild changes the `adsb/hadoop` image id and would recreate the Hadoop containers, killing running YARN jobs. After a Dockerfile change: `make build`, then `make up` (stop Flink jobs first) |
 | `make hdfs-init` | Creates the HDFS directory tree (idempotent; run once after the first `up`) |
 | `make topics` | Creates/updates the Kafka topics (idempotent; run once after the first `up`) |
 | `make status` | One line per service: state + health; exit code 0 only if all are healthy |
@@ -64,7 +64,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make logs SERVICE=kafka` | Follow one service's logs (omit `SERVICE` for all) |
 | `make lint-infra` | shellcheck on all scripts + compose file validation |
 | `make down` | Stops and removes **containers** of every profile. Data volumes are kept |
-| `make up PROFILE=realtime` | Core + **Flume** + **InfluxDB** (later also Grafana, HBase). Refuses while `INFLUXDB_ADMIN_PASSWORD`/`INFLUXDB_ADMIN_TOKEN` are `change-me` |
+| `make up PROFILE=realtime` | Core + **Flume** + **InfluxDB** + **Grafana** (later also HBase). Refuses while `INFLUXDB_ADMIN_PASSWORD`/`INFLUXDB_ADMIN_TOKEN`/`GRAFANA_ADMIN_PASSWORD` are `change-me`. Safe while job 1 runs (recreates only services whose settings changed) |
 | `make influx-setup` | After InfluxDB is up (idempotent): keeps `adsb_live` at 7 d, creates `adsb_daily` (infinite), finds or creates the scoped tokens and **writes them into `.env`** (`INFLUXDB_TOKEN` write-only, `INFLUXDB_GRAFANA_TOKEN` read-only), then proves their permissions with a test point (`setup_check`, expires with `adsb_live`) |
 | `make replay-prepare DATE=2026-12-13` | One-off per archive day (~5 min, CPU): builds `data/replay/<date>-prod-0/` from `data/archive/` (ADR-0009) |
 | `make replay DATE=2026-12-13 SPEED=10` | Replays the prepared day into the spool. Options: `SCENARIO=demo` (7700, rapid descent, holding at +2/+5/+8 min), `START=08:00` (UTC time of day), `DURATION=300` (s), `LOOP=1`, `DETACH=1` (background; stop with `make replay-stop`) |
@@ -82,7 +82,7 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 
 **Data.** Everything lives in Docker named volumes (`adsb_namenode`, `adsb_datanode`, `adsb_nodemanager`,
 `adsb_zookeeper-data`, `adsb_zookeeper-datalog`, `adsb_kafka-data`, `adsb_postgres-data`, and since Phase 2
-`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`) inside Docker's disk
+`adsb_spool`, `adsb_flume-data`, `adsb_poller-state`, and since Phase 3 `adsb_influxdb-data`, `adsb_influxdb-config`, `adsb_grafana-data`) inside Docker's disk
 on D:. `make down` keeps them. Deleting them (`docker compose … down -v`) **erases all platform data**:
 ask the owner first (CLAUDE.md §5).
 
@@ -102,6 +102,9 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 - Maven dependencies: the first `make test-java` downloads ~300–400 MB into `~/.m2` (WSL); later builds can run offline (`mvn -o`).
 - `make reference-data` (~16 MB). Without it the job cannot enrich; `RealReferenceDataTest` is skipped.
 - `make up PROFILE=realtime` + `make topics` + `make influx-setup` + `make reference-data` before `make submit-realtime`.
+- Grafana: set `GRAFANA_ADMIN_PASSWORD` in `.env` (first start only; later change it in the Grafana UI).
+  The datasource uses `INFLUXDB_GRAFANA_TOKEN`, so run `make influx-setup` before the first Grafana start
+  (or `docker compose … up -d --force-recreate grafana` afterwards).
 - InfluxDB: set `INFLUXDB_ADMIN_PASSWORD` (≥ 8 characters) and `INFLUXDB_ADMIN_TOKEN` (`openssl rand -hex 32`) in
   `.env`, then `make up PROFILE=realtime` and `make influx-setup`. Lost the scoped tokens from `.env`? Re-run
   `make influx-setup`: it writes the same tokens back.
@@ -116,6 +119,8 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 | YARN ResourceManager (Flink/Spark apps) | http://localhost:8088 |
 | YARN NodeManager | http://localhost:8042 |
 | InfluxDB (UI + API; log in as `INFLUXDB_ADMIN_USER`) | http://localhost:8086 |
+| **Grafana** (log in as `GRAFANA_ADMIN_USER`; home = Live airspace; kiosk view: `/d/live-airspace?kiosk`) | http://localhost:3000 |
+| Flink UI of job 1 (via the YARN proxy; link printed by `make submit-realtime` / `status-realtime`) | http://localhost:8088/proxy/&lt;application id&gt;/ |
 | Kafka (host tools) | `localhost:29092` |
 | Postgres (host tools) | `localhost:15432` |
 
@@ -159,6 +164,7 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | flume (realtime + batch) | 384 MiB | 192 MB | 152 MiB after a ×10 replay |
 | replayer / poller (one-off) | 256 MiB | – | small (streams hour files) |
 | replay-prepare (one-off) | 3 GiB | – | ≈ 300 MiB with 6 workers (2026-12-13) |
+| grafana (realtime + batch) | 512 MiB | – | 335 MiB with Live airspace open, refresh 10 s (2026-12-16); 384 MiB was too tight at start-up |
 | flink-client (one-off submit) | 1 GiB | – | only while `make submit-/stop-/status-realtime` runs |
 | **Flink job 1 on YARN** (inside nodemanager) | 2.5 GiB of the pool: JobManager 1 GiB + 1 TaskManager 1.5 GiB (2 slots) | JM heap 448 MiB | nodemanager 1.64 GiB in use with the job running (2026-12-16) |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
@@ -205,4 +211,14 @@ Notes:
   (`yarn.application-attempts: 2`; without HA that restart starts with empty state, as above).
 - Logs of a finished application: `docker compose … exec resourcemanager yarn logs -applicationId <app>`
   (aggregated to `/app-logs`); of a running one: the Flink UI (`http://localhost:8088/proxy/<app>/`).
+
+### Dashboards (Grafana)
+- Provisioned from files on every start: datasource `InfluxDB adsb` (uid `influxdb-adsb`, Flux, read-only token)
+  from `dashboards/provisioning/datasources/`, dashboards from `dashboards/json/` into folder **ADS-B**.
+  Edit the JSON, not the UI (UI saves are disabled); Grafana reloads changed files within 30 s.
+- Check from the command line: `curl -su admin:<password> http://localhost:3000/api/datasources/uid/influxdb-adsb/health`
+  → `datasource is working. 2 buckets found`.
+- Empty panels in a browser tab that is in the background are normal: Grafana draws only visible panels.
+- "Aircraft now", "Military now" and the altitude-band chart come from 1 min windows and lag the map by up to
+  ~75 s (ADR-0008); the map, alerts and movements do not wait for windows.
 

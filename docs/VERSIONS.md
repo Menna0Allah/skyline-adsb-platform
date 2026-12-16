@@ -32,7 +32,7 @@ How versions were verified
 | Flume | ⚠️ **1.11.0** | custom `infra/docker/flume` FROM `eclipse-temurin:11.0.33.1_1-jre-jammy` (tarball SHA-512 checked in the build) | **Project dormant since 2024-10-10**; last release Oct 2022. See §6 D1 | [flume.apache.org](https://flume.apache.org/), [POM](https://repo1.maven.org/maven2/org/apache/flume/flume-parent/1.11.0/flume-parent-1.11.0.pom) |
 | InfluxDB | **2.7.12** | `influxdb:2.7.12` | Matches CLAUDE.md. Newer 2.x lines exist (2.10.3); see §6 D4 | [InfluxDB v2 release notes](https://docs.influxdata.com/influxdb/v2/reference/release-notes/influxdb/) |
 | Postgres | **17.12** | `postgres:17.12` | Hive metastore DB + Airflow DB | [Docker Hub postgres](https://hub.docker.com/_/postgres) |
-| Grafana | **13.4.0** | `grafana/grafana:13.4.0` | Released 2026-12-08 | [Grafana releases](https://github.com/grafana/grafana/releases) |
+| Grafana | **13.4.0** | `grafana/grafana:13.4.0` | Released 2026-12-08. Verified 2026-12-16 (task 3.8): file-provisioned classic dashboard JSON (`schemaVersion` 41) and the built-in InfluxDB (Flux) datasource, geomap, stat, table, time series and bar chart panels; no plugins | [Grafana releases](https://github.com/grafana/grafana/releases) |
 | Prometheus | **3.17.0** | `prom/prometheus:v3.17.0` | Released 2026-12-10 | [Prometheus releases](https://github.com/prometheus/prometheus/releases) |
 | Kafka exporter | 1.9.0 | `danielqsj/kafka-exporter:v1.9.0` | Re-check in Phase 7 | Docker Hub |
 
