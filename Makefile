@@ -38,13 +38,19 @@ env-check:
 	@if [[ "$(PROFILE)" == realtime || "$(PROFILE)" == batch ]] && \
 	   grep -qE '^INFLUXDB_ADMIN_(PASSWORD|TOKEN)=(change-me)?\r?$$' .env; then \
 	  echo "Set INFLUXDB_ADMIN_PASSWORD and INFLUXDB_ADMIN_TOKEN in .env first (token: openssl rand -hex 32)" >&2; exit 1; fi
+	@if [[ "$(PROFILE)" == realtime || "$(PROFILE)" == batch ]] && \
+	   grep -qE '^GRAFANA_ADMIN_PASSWORD=(change-me)?\r?$$' .env; then \
+	  echo "Set GRAFANA_ADMIN_PASSWORD in .env first" >&2; exit 1; fi
 
 build: env-check ## Build all custom images (Hadoop, Flume, ingestion, flink-client)
 	$(COMPOSE) --profile '*' build
 
 # Core services have no profile, so they always start; PROFILE adds a group on top.
+# No --build: a rebuild gives adsb/hadoop a new image id even when nothing changed, so every `make up`
+# recreated the Hadoop containers and killed running YARN jobs (found in 3.8). Missing images are still
+# built; after changing a Dockerfile run `make build`, then `make up`.
 up: env-check ## Start services for PROFILE (core|realtime|batch|monitoring) and wait until healthy
-	$(COMPOSE) --profile $(PROFILE) up -d --build --wait --wait-timeout 300
+	$(COMPOSE) --profile $(PROFILE) up -d --wait --wait-timeout 300
 
 down: env-check ## Stop all services (keeps volumes)
 	$(COMPOSE) --profile '*' down
