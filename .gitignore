@@ -29,6 +29,7 @@ reference-data/**/*.part
 infra/docker/flume/dist/
 # HBase tarball, same procedure (RUNBOOK)
 infra/docker/hbase/dist/
+infra/docker/hive/dist/
 
 # IDE / OS
 .idea/

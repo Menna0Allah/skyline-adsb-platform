@@ -30,6 +30,30 @@ x-hadoop: &hadoop
     - &hadoop-conf ./config/hadoop:/opt/adsb/conf:ro
     - &adsb-scripts ./scripts:/opt/adsb/scripts:ro
 
+# Settings shared by the two Hive services (one image, two roles; task 5.2).
+x-hive: &hive
+  image: adsb/hive:4.1.0
+  build:
+    context: ./docker/hive
+  profiles: [batch]
+  restart: unless-stopped
+  networks: [adsb]
+  environment: &hive-env
+    TZ: UTC
+    HADOOP_USER_NAME: hadoop          # HDFS identity: owner of /data (simple authentication)
+    DB_DRIVER: postgres
+    # Our config is mounted straight into the image's conf dir. (HIVE_CUSTOM_CONF_DIR is not used: the
+    # image's entrypoint links those files with `find`, which the image does not contain.)
+    HADOOP_CONF_DIR: /opt/hive/conf
+    # Read by hive-site.xml through ${env.NAME}
+    HIVE_METASTORE_DB: ${HIVE_METASTORE_DB:?set in .env}
+    HIVE_METASTORE_USER: ${HIVE_METASTORE_USER:?set in .env}
+    HIVE_METASTORE_PASSWORD: ${HIVE_METASTORE_PASSWORD:?set in .env}
+  volumes:
+    - ./config/hive/hive-site.xml:/opt/hive/conf/hive-site.xml:ro
+    - ./config/hadoop/core-site.xml:/opt/hive/conf/core-site.xml:ro
+    - ./config/hadoop/hdfs-site.xml:/opt/hive/conf/hdfs-site.xml:ro
+
 # Settings shared by the Python producers (replayer, replay-prepare, poller): one image.
 x-ingest: &ingest
   image: adsb/ingestion:0.1
@@ -460,6 +484,64 @@ services:
       timeout: 5s
       retries: 10
       start_period: 20s
+
+  # --- Hive (Phase 5, task 5.2, ADR-0012) -------------------------------------
+  # Standalone metastore (table catalog in Postgres) + HiveServer2 (SQL over JDBC/beeline; queries run
+  # in Tez local mode inside its container). No volumes: metadata lives in Postgres, data in HDFS.
+  hive-metastore:
+    <<: *hive
+    hostname: hive-metastore
+    environment:
+      <<: *hive-env
+      SERVICE_NAME: metastore
+      # Every start runs `schematool -initOrUpgradeSchema`: creates the schema once, then only
+      # checks it (idempotent).
+      IS_RESUME: "false"
+      SERVICE_OPTS: -Xmx${HIVE_METASTORE_HEAP:-512m}
+    mem_limit: ${HIVE_METASTORE_MEM_LIMIT:-768m}
+    depends_on:
+      postgres:
+        condition: service_healthy
+      namenode:
+        condition: service_healthy
+    healthcheck:
+      # The Thrift port only opens after the schema check succeeded.
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/localhost/9083'"]
+      interval: 10s
+      timeout: 5s
+      retries: 18
+      start_period: 40s
+
+  hiveserver2:
+    <<: *hive
+    hostname: hiveserver2
+    environment:
+      <<: *hive-env
+      SERVICE_NAME: hiveserver2
+      IS_RESUME: "true"          # the schema belongs to the metastore service
+      # The start script refuses to start when its pid file names a live process. In the image's
+      # conf dir that file survives `docker restart`, and the new server is again pid 1, so it
+      # never started again. A tmpfs is empty on every start.
+      HIVESERVER2_PID_DIR: /run/hive
+      SERVICE_OPTS: >-
+        -Xmx${HIVESERVER2_HEAP:-1024m}
+        -Dhive.metastore.uris=thrift://hive-metastore:9083
+    ports:
+      - "127.0.0.1:${HIVESERVER2_HOST_PORT:-10000}:10000"   # JDBC (beeline, DBeaver)
+      - "127.0.0.1:10002:10002"                             # web UI
+    tmpfs:
+      - /run/hive:uid=1000,gid=1000,mode=0755
+    mem_limit: ${HIVESERVER2_MEM_LIMIT:-1536m}
+    depends_on:
+      hive-metastore:
+        condition: service_healthy
+    healthcheck:
+      # The web UI answers once the server has started and reached the metastore.
+      test: ["CMD-SHELL", "curl -sf http://localhost:10002/ > /dev/null"]
+      interval: 15s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
 
   # Producers are one-off containers started by make (profile "tools" never auto-starts):
   #   make replay-prepare DATE=…   make replay DATE=… SPEED=…   make poll CALLS=…

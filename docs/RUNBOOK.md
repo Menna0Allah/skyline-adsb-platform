@@ -79,6 +79,8 @@ First time only: `cp .env.example .env`, then replace every `change-me` password
 | `make submit-archive` | Builds and submits **Flink job 2** `hdfs-archiver` (Kafka → Parquet on HDFS, Phase 5) like job 1, with its own small containers: JobManager 768 MiB + 1 TaskManager 1 GiB, 1 slot, heap state backend (`ARCHIVE_*` in `.env`). Refuses if `/data/raw/live` or `/data/raw/live_invalid` is missing (`make hdfs-init`). First start reads the topic from the **earliest** retained record (`ARCHIVE_STARTING_OFFSETS`); afterwards from its checkpointed offsets. `FROM=<savepoint or chk-N path>` restores |
 | `make status-archive` | Like `status-realtime`, plus the counters `archivedValid` / `archivedInvalid_<reason>`, the newest `dt=/hour=` partitions (files, MiB) and the number of **in-progress files older than 10 min** (should be 0: files are finished on every checkpoint, every 5 min) |
 | `make stop-archive` | Stops job 2 with a savepoint (prints the `make submit-archive FROM=…` line). Open Parquet files are finished by the savepoint |
+| `make up PROFILE=batch` | Core + Flume + InfluxDB + Grafana + **Hive** (Phase 5): `hive-metastore` (Thrift 9083, inside the network; runs `schematool -initOrUpgradeSchema` on every start: creates the schema in Postgres once, then only checks it) and `hiveserver2` (JDBC `127.0.0.1:10000`, web UI `http://localhost:10002`). Queries run inside HiveServer2 (Tez local mode, ADR-0012) |
+| `make beeline` | SQL on HiveServer2 as HDFS user `hadoop`: interactive, `make beeline SQL="show databases"`, or a file piped in (`make beeline < batch/sql/x.sql`) |
 | `make hbase-tables` | After HBase is up (idempotent): namespace `adsb`, tables `aircraft` (8 regions) and `flights` (4 regions, TTL 365 d), then checks them: `check adsb:aircraft families=c,s regions=8 ttl=forever enabled=true OK`. Exit 1 on a mismatch. Never drops or alters an existing table (DATA_CONTRACTS §9) |
 | `make hbase-shell` | HBase shell in `hbase-master` (realtime profile). Non-interactive: `echo "status 'simple'" \| make hbase-shell` |
 | `make lookup HEX=<hex> [REPEAT=5]` | Demo CLI (`tools/aircraft_lookup.py`, Python stdlib only, runs on the WSL host): latest state + last 5 flights of one aircraft through HBase REST on `127.0.0.1:${HBASE_REST_HOST_PORT}`, times in Africa/Cairo, lookup time in ms; `REPEAT` prints first/warm timings. Exit 0 found, 1 unknown, 2 bad input or REST down. Also `python3 tools/aircraft_lookup.py <hex> --json` |
@@ -128,6 +130,21 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 - `make hdfs-init` again: it adds `/data/raw/live_invalid` (idempotent, leaves the rest alone).
 - Maven: the archive job adds ~77 MB to `~/.m2` (flink-parquet, parquet-hadoop 1.15.2, hadoop-common 3.4.3 for compiling and tests).
 - Optional `.env` variables `ARCHIVE_*` (see `.env.example`); compose has the same defaults.
+- Hive: `apache/hive:4.1.0` (4.0 GB, already local) + the PostgreSQL JDBC driver (1.2 MB), downloaded by hand
+  from the repo root in PowerShell:
+  `curl.exe -L -o infra\docker\hive\dist\postgresql-42.7.15.jar https://repo1.maven.org/maven2/org/postgresql/postgresql/42.7.15/postgresql-42.7.15.jar`
+  (the Dockerfile checks Maven Central's SHA-1). Then `make hdfs-init` (adds `/user/hive/*`) and `make up PROFILE=batch`.
+- Optional `.env` variables `HIVE_METASTORE_*`, `HIVESERVER2_*` (memory, JDBC host port); compose has defaults.
+- Three traps of the official `apache/hive:4.1.0` image, already handled in compose / `hive-site.xml` (task 5.2):
+  1. Its entrypoint links `HIVE_CUSTOM_CONF_DIR` files with `find`, which the image lacks → the config was
+     silently ignored and the metastore fell back to **Derby** (`ERROR 42X01`). Our files are mounted straight
+     into `/opt/hive/conf` (`HADOOP_CONF_DIR=/opt/hive/conf`). Check: the metastore log shows
+     `Metastore connection URL: jdbc:postgresql://postgres:5432/metastore`.
+  2. HiveServer2 retried every 60 s with `User hadoop is not allowed to perform this API call`
+     (`get_current_notificationEventId`) → `metastore.event.db.notification.api.auth=false` (no Kerberos here).
+  3. After `docker restart`, HiveServer2 looped on `HiveServer2 running as process 1. Stop it first.`: its pid
+     file survived the restart and the new server is pid 1 again → pid file on a tmpfs (`HIVESERVER2_PID_DIR=/run/hive`).
+- `make beeline` prints SLF4J/log4j start-up warnings before the result; they are harmless.
 
 ## 4. Health checks
 
@@ -193,6 +210,8 @@ Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 
 | flink-client (one-off submit) | 1 GiB | – | only while `make submit-/stop-/status-realtime` runs |
 | **Flink job 1 on YARN** (inside nodemanager) | 2.5 GiB of the pool: JobManager 1 GiB + 1 TaskManager 1.5 GiB (2 slots) | JM heap 448 MiB | nodemanager 1.64 GiB in use with the job running (2026-12-16) |
 | **Flink job 2 on YARN** (inside nodemanager) | 1.75 GiB of the pool: JobManager 768 MiB + 1 TaskManager 1 GiB (1 slot, no managed memory) | – | nodemanager 1.51 GiB in use with job 2 alone (job 1 stopped, 2026-12-16) |
+| hive-metastore (batch) | 768 MiB | 512 MB | 260 MiB idle (2026-12-16) |
+| hiveserver2 (batch) | 1.5 GiB | 1 GB (also runs the queries, Tez local) | 403 MiB idle (2026-12-16) |
 | influxdb (realtime + batch) | 768 MiB | – (Go: `GOMEMLIMIT` 600 MiB, write cache 256 MiB) | 77 MiB empty (2026-12-15) |
 | hbase-master (realtime) | 512 MiB | 320 MB | 230 MiB, no tables yet (2026-12-16) |
 | hbase-regionserver (realtime) | 1 GiB | 640 MB | 280 MiB, no tables yet (2026-12-16) |

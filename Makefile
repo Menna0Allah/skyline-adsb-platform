@@ -26,7 +26,7 @@ define todo
 endef
 
 .PHONY: help env-check build up down status topics influx-setup hdfs-init hbase-tables hbase-shell lookup smoke-core logs lint-infra \
-        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
+        submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive beeline replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         reference-data test test-python test-java test-influx lint lint-python lint-java format format-python format-java demo
 
 help: ## List targets
@@ -42,7 +42,7 @@ env-check:
 	   grep -qE '^GRAFANA_ADMIN_PASSWORD=(change-me)?\r?$$' .env; then \
 	  echo "Set GRAFANA_ADMIN_PASSWORD in .env first" >&2; exit 1; fi
 
-build: env-check ## Build all custom images (Hadoop, HBase, Flume, ingestion, flink-client)
+build: env-check ## Build all custom images (Hadoop, HBase, Hive, Flume, ingestion, flink-client)
 	$(COMPOSE) --profile '*' build
 
 # Core services have no profile, so they always start; PROFILE adds a group on top.
@@ -72,6 +72,11 @@ hbase-tables: env-check ## HBase: namespace adsb + tables aircraft (8 regions) a
 
 hbase-shell: env-check ## Interactive HBase shell (realtime profile); pipe commands in: echo status | make hbase-shell
 	$(COMPOSE) exec $(if $(filter 0,$(shell test -t 0; echo $$?)),,-T) hbase-master hbase shell -n
+
+beeline: env-check ## SQL on HiveServer2 (batch profile): interactive, or make beeline SQL="show databases" / pipe a file in
+	$(COMPOSE) exec $(if $(SQL),-T,$(if $(filter 0,$(shell test -t 0; echo $$?)),,-T)) hiveserver2 \
+	  beeline -u jdbc:hive2://localhost:10000/default -n hadoop --silent=true --showWarnings=false \
+	  $(if $(SQL),-e "$(SQL)",$(if $(filter 0,$(shell test -t 0; echo $$?)),,-f /dev/stdin))
 
 smoke-core: env-check ## Phase 1 acceptance checks: HDFS, YARN jobs, Kafka round trip
 	@bash infra/scripts/smoke-core.sh

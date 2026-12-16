@@ -37,6 +37,9 @@ DIRS=(
   "/app-logs|1777"              # YARN log aggregation (yarn.nodemanager.remote-app-log-dir)
   "/user|755"
   "/user/hadoop|755"            # home directory of the job user
+  "/user/hive|755"              # Hive defaults (our tables are EXTERNAL under /data)
+  "/user/hive/warehouse|775"
+  "/user/hive/external|775"
 )
 
 paths=()

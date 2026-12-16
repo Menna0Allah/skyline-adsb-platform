@@ -1,0 +1,121 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Hive 4.1.0 configuration, shared by hive-metastore and hiveserver2 (task 5.2, ADR-0012).
+  Mounted into /opt/hive/conf by compose, next to our Hadoop
+  core-site.xml / hdfs-site.xml, so Hive talks to hdfs://namenode:8020.
+
+  ${env.NAME} is resolved by Hadoop's Configuration from the container environment (compose, .env):
+  no password is written in this file.
+-->
+<configuration>
+
+  <!-- ===== Metastore database: Postgres 17 (database + user created in Phase 1) ===== -->
+  <property>
+    <name>javax.jdo.option.ConnectionURL</name>
+    <value>jdbc:postgresql://postgres:5432/${env.HIVE_METASTORE_DB}</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionDriverName</name>
+    <value>org.postgresql.Driver</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionUserName</name>
+    <value>${env.HIVE_METASTORE_USER}</value>
+  </property>
+  <property>
+    <name>javax.jdo.option.ConnectionPassword</name>
+    <value>${env.HIVE_METASTORE_PASSWORD}</value>
+  </property>
+
+  <!-- ===== Where Hive keeps table data ===== -->
+  <!-- Our tables are EXTERNAL with an explicit LOCATION under /data (batch/sql/); these defaults only
+       apply to tables created without one. -->
+  <property>
+    <name>hive.metastore.warehouse.dir</name>
+    <value>/user/hive/warehouse</value>
+  </property>
+  <property>
+    <name>hive.metastore.warehouse.external.dir</name>
+    <value>/user/hive/external</value>
+  </property>
+  <!-- No ACID/transactional tables here: no compaction work in the metastore -->
+  <property>
+    <name>hive.compactor.worker.threads</name>
+    <value>0</value>
+  </property>
+
+  <!-- The notification-event API is restricted to the metastore's own (proxy) users by default.
+       HiveServer2 calls it at start-up as user "hadoop" and is refused ("User hadoop is not allowed
+       to perform this API call"), so it never starts. No Kerberos / impersonation here: open it. -->
+  <property>
+    <name>metastore.event.db.notification.api.auth</name>
+    <value>false</value>
+  </property>
+
+  <!-- ===== HiveServer2 ===== -->
+  <property>
+    <name>hive.server2.thrift.port</name>
+    <value>10000</value>
+  </property>
+  <property>
+    <name>hive.server2.webui.port</name>
+    <value>10002</value>
+  </property>
+  <!-- Queries run as the HiveServer2 user (HDFS user "hadoop", the owner of /data), not as the
+       connecting user: no Kerberos/impersonation in this single-tenant platform. -->
+  <property>
+    <name>hive.server2.enable.doAs</name>
+    <value>false</value>
+  </property>
+  <property>
+    <name>hive.local.time.zone</name>
+    <value>UTC</value>
+  </property>
+
+  <!-- ===== Query execution: Tez in local mode, inside the HiveServer2 container (ADR-0012) ===== -->
+  <property>
+    <name>hive.execution.engine</name>
+    <value>tez</value>
+  </property>
+  <property>
+    <name>tez.local.mode</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>tez.runtime.optimize.local.fetch</name>
+    <value>true</value>
+  </property>
+  <property>
+    <name>mapreduce.framework.name</name>
+    <value>local</value>
+  </property>
+  <property>
+    <name>hive.exec.submit.local.task.via.child</name>
+    <value>false</value>
+  </property>
+  <!-- Flink keeps adding files to the open hour while Hive's stored statistics stay old: always
+       count the rows instead of answering count(*) from statistics. -->
+  <property>
+    <name>hive.compute.query.using.stats</name>
+    <value>false</value>
+  </property>
+
+  <!-- ===== Scratch space ===== -->
+  <property>
+    <name>hive.exec.scratchdir</name>
+    <value>/tmp/hive</value>   <!-- HDFS -->
+  </property>
+  <property>
+    <name>hive.exec.local.scratchdir</name>
+    <value>/tmp/hive-local</value>   <!-- container -->
+  </property>
+  <property>
+    <name>hive.downloaded.resources.dir</name>
+    <value>/tmp/hive-resources</value>   <!-- container -->
+  </property>
+  <property>
+    <name>hive.user.install.directory</name>
+    <value>/user/hive/install</value>
+  </property>
+
+</configuration>

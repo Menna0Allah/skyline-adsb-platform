@@ -16,5 +16,6 @@ alternatives considered. A decision changes only through a new ADR that supersed
 | [0009](0009-replay-prepare-step-and-wall-clock-time.md) | Replay from a prepared regional set, with `event_ts` on the wall clock | Accepted |
 | [0010](0010-dedupe-event-id-plus-near-duplicate-rule.md) | Dedupe by `event_id` plus a near-duplicate rule (option B) | Accepted |
 | [0011](0011-hbase-idempotent-writes-and-flight-sessions.md) | HBase writes are idempotent Puts at event time; flight sessions live in the realtime job | Accepted |
+| [0012](0012-hive-catalog-tez-local-hiveserver2.md) | Hive is the catalog; HiveServer2 runs its queries in Tez local mode | Proposed |
 
 Template: `# ADR-NNNN: Title` · Status · Date · Deciders · **Context** · **Decision** · **Consequences** · **Alternatives considered**.
