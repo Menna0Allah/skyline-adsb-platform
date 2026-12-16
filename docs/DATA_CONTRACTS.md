@@ -632,7 +632,7 @@ validates every record again with the same parser and schema as job 1, and write
 Hive, Spark and `hdfs dfs -count` of `*.parquet` ignore them. A file is finished on **every checkpoint**
 (`ARCHIVE_CHECKPOINT_INTERVAL_S`, default 300 s = the roll interval), so a running job never leaves an in-progress
 file older than ~2 intervals. Parallelism 1 → at most one new file per active hour per checkpoint (≈ 12 per hour);
-Spark `compact_small_files` (Phase 6) rewrites closed hours to ≤ 4 files.
+Spark `compact_small_files` (task 6.2c, §11.3) rewrites closed hours to ≤ 4 files.
 
 **Exactly once.** Kafka offsets and the list of open files are stored in the same checkpoint. Files become
 visible only when that checkpoint completes; after a failure the job returns to the last checkpoint, re-reads the
@@ -762,6 +762,25 @@ are not counted as missed); `window_start_ts`/`window_end_ts` = first/last activ
 
 Every curated job replaces exactly its `dt` partition; an empty result deletes the old partition instead
 (`batch/common/jobs.write_partition`), so a re-run always ends with what it computed.
+
+### 11.3 `publish_kpis` and `compact_small_files` (task 6.2c)
+
+**`publish_kpis --dt D`** copies `daily_kpis/dt=D` to InfluxDB bucket `adsb_daily`: measurement `daily_kpis`,
+tags `metric`, `dimension` (empty → `none`), field `value` (float), time **00:00 UTC of D** (ms precision); NULL or
+non-finite values are skipped. It first deletes every `daily_kpis` point of D (`/api/v2/delete`, D 00:00:00Z …
+23:59:59.999999999Z), then writes, so a re-run leaves exactly the current rows (also when a top-20 entry dropped
+out). Token: `INFLUXDB_TOKEN` (write `adsb_daily`), given to the driver as `spark.yarn.appMasterEnv.*` by
+`spark-job.sh` and by `adsb_lib.spark` at run time only (masked in the Airflow log). No KPI rows → fails without
+deleting anything. HTTP 5xx/429/network errors are retried 3× (2 s, 4 s); other 4xx fail at once.
+
+**`compact_small_files --dt D`** (D before today UTC, else it refuses): for each `dt=D/hour=HH` of `raw/live` and
+`raw/live_invalid` with **> 4** Parquet files, the rows are rewritten as `min(4, ceil(bytes / 128 MiB))` files sorted
+by (`kafka_partition`, `kafka_offset`). Steps, staged in `/data/raw/_compaction/<table>/dt=D/hour=HH/`: write `new/`
+and re-count (must equal the input), write `manifest` (= the original file names; the commit point), move the
+originals to `old/` and the new files into the hour, delete the stage. Only the listed originals move, so a file job 2
+finishes meanwhile is kept. A crash after the manifest is finished by the next run; before it, the stage is deleted.
+Hours with ≤ 4 files or with a job 2 in-progress file (`.part-….inprogress.*`) are left as they are. The hour path,
+and so the Hive partition, never changes.
 
 Each run prints one line `adsb-job <name>: {…counts…}` in the driver log (`make spark-logs`): for `clean_positions`
 `in_official`, `in_live`, `dropped_exact`, `dropped_near`, `kept`, `kept_official`, `kept_live`, `aircraft`.

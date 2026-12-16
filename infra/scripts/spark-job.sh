@@ -47,6 +47,14 @@ submit() {
   local out rc=0
   local extra=(--py-files "$CODE_ZIP")
   [[ -n "${REGION_BBOX:-}" ]] && extra+=(--conf "spark.yarn.appMasterEnv.REGION_BBOX=$REGION_BBOX")
+  # publish_kpis only: InfluxDB settings + write token for the driver (never echoed here)
+  if [[ "$*" == *publish_kpis* ]]; then
+    local k
+    for k in INFLUXDB_URL INFLUXDB_ORG INFLUXDB_BUCKET_DAILY INFLUXDB_TOKEN; do
+      [[ -n "${!k:-}" ]] || fail "$k is not set (needed by publish_kpis)"
+      extra+=(--conf "spark.yarn.appMasterEnv.$k=${!k}")
+    done
+  fi
   out=$(mktemp)
   local rcfile
   rcfile=$(mktemp)

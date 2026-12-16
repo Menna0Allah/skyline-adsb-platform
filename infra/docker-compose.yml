@@ -72,6 +72,11 @@ x-airflow: &airflow
     HADOOP_USER_NAME: hadoop
     # Region of ingest_official, passed to the job's driver (adsb_lib.spark, ADR-0014)
     REGION_BBOX: ${REGION_BBOX:?set in .env}
+    # publish_kpis → InfluxDB adsb_daily (added to the driver at run time only, adsb_lib.spark)
+    INFLUXDB_URL: ${INFLUXDB_URL:-http://influxdb:8086}
+    INFLUXDB_ORG: ${INFLUXDB_ORG:-adsb}
+    INFLUXDB_BUCKET_DAILY: ${INFLUXDB_BUCKET_DAILY:-adsb_daily}
+    INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:-}
     # yarn-site.xml placeholders, rendered by infra/scripts/client-entrypoint.sh
     YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
     YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
@@ -758,6 +763,11 @@ services:
       TZ: UTC
       HADOOP_USER_NAME: hadoop
       REGION_BBOX: ${REGION_BBOX:?set in .env}
+      # publish_kpis only (infra/scripts/spark-job.sh)
+      INFLUXDB_URL: ${INFLUXDB_URL:-http://influxdb:8086}
+      INFLUXDB_ORG: ${INFLUXDB_ORG:-adsb}
+      INFLUXDB_BUCKET_DAILY: ${INFLUXDB_BUCKET_DAILY:-adsb_daily}
+      INFLUXDB_TOKEN: ${INFLUXDB_TOKEN:-}
       YARN_NM_MEMORY_MB: ${YARN_NM_MEMORY_MB:?set in .env}
       YARN_NM_VCORES: ${YARN_NM_VCORES:?set in .env}
       YARN_MAX_ALLOCATION_MB: ${YARN_MAX_ALLOCATION_MB:?set in .env}

@@ -21,6 +21,8 @@ DEFAULT_DATA_ROOT = "hdfs://namenode:8020/data"
 
 # Folders under the data root (ARCHITECTURE §3.6, DATA_CONTRACTS §11)
 RAW_LIVE = "raw/live"
+RAW_LIVE_INVALID = "raw/live_invalid"
+COMPACTION_STAGE = "raw/_compaction"  # outside every table's folder: Hive never reads it
 RAW_OFFICIAL = "raw/official"
 CLEAN_POSITIONS = "clean/positions"
 FLIGHTS = "curated/flights"
@@ -96,12 +98,49 @@ def write_partition(
     )
 
 
+class HadoopFs:
+    """The few Hadoop FileSystem calls the jobs need (HDFS on the cluster, file:// in tests)."""
+
+    def __init__(self, spark: SparkSession, any_path: str) -> None:
+        self._jvm = spark.sparkContext._jvm
+        conf = spark.sparkContext._jsc.hadoopConfiguration()
+        self._fs = self._path(any_path).getFileSystem(conf)
+
+    def _path(self, path_: str) -> Any:
+        return self._jvm.org.apache.hadoop.fs.Path(path_)
+
+    def exists(self, path_: str) -> bool:
+        return bool(self._fs.exists(self._path(path_)))
+
+    def delete(self, path_: str) -> bool:
+        """Delete a file or folder (recursively); False if it was absent."""
+        p = self._path(path_)
+        return bool(self._fs.exists(p) and self._fs.delete(p, True))
+
+    def mkdirs(self, path_: str) -> None:
+        self._fs.mkdirs(self._path(path_))
+
+    def rename(self, src: str, dst: str) -> None:
+        """Move ``src`` to ``dst`` (atomic on HDFS); the parent of ``dst`` is created first."""
+        target = self._path(dst)
+        self._fs.mkdirs(target.getParent())
+        if not self._fs.rename(self._path(src), target):
+            raise OSError(f"rename failed: {src} -> {dst}")
+
+    def list(self, folder: str) -> list[tuple[str, bool, int]]:
+        """(name, is_dir, bytes) of every entry in ``folder``; [] if it does not exist."""
+        p = self._path(folder)
+        if not self._fs.exists(p):
+            return []
+        return [
+            (s.getPath().getName(), bool(s.isDirectory()), int(s.getLen()))
+            for s in self._fs.listStatus(p)
+        ]
+
+
 def delete_path(spark: SparkSession, path: str) -> bool:
     """Delete a file or folder (recursively) through Hadoop's FileSystem; False if it was absent."""
-    jvm = spark.sparkContext._jvm
-    hpath = jvm.org.apache.hadoop.fs.Path(path)
-    fs = hpath.getFileSystem(spark.sparkContext._jsc.hadoopConfiguration())
-    return bool(fs.exists(hpath) and fs.delete(hpath, True))
+    return HadoopFs(spark, path).delete(path)
 
 
 def read_parquet(spark: SparkSession, path_: str, schema: StructType) -> DataFrame:
