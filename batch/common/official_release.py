@@ -7,12 +7,17 @@ Layout (ADR-0009, ``ingestion.replayer.archive.find_release_parts``):
 Downloads write ``<name>.part`` and rename it when the size matches GitHub's, so a release folder
 without ``.part`` files is complete. A release is ~3.2 GB per day (DATA_CONTRACTS §2.1): the DAG
 downloads only when ``ADSB_ARCHIVE_DOWNLOAD=on`` (CLAUDE.md: ask before > 2 GB).
+
+A folder the download creates gets a ``.downloaded`` marker: ``cleanup`` deletes only such folders
+(after ingest, task 6.5), never releases someone put on disk by hand (e.g. the replay day).
 """
 
 from __future__ import annotations
 
 import json
 import os
+import shutil
+import time
 import urllib.error
 import urllib.request
 from collections.abc import Callable
@@ -25,6 +30,8 @@ GITHUB_API = "https://api.github.com"
 USER_AGENT = "adsb-platform-batch/1.0 (daily archive download; python-urllib)"
 CHUNK = 1 << 20
 TIMEOUT_S = 60
+MARKER = ".downloaded"  # in a release folder: created by ``download``, so ``cleanup`` may delete it
+FREE_MARGIN_BYTES = 2 * 1024**3  # keep this much disk free after a download
 
 
 class ReleaseNotPublished(RuntimeError):
@@ -87,7 +94,36 @@ def remote_assets(day: str, instance: str, api: str = GITHUB_API) -> list[Asset]
     return sorted(assets, key=lambda a: a.name)
 
 
-def _fetch(asset: Asset, target: Path, progress: Callable[[str], None]) -> None:
+class _Throttle:
+    """Sleeps so that the average speed stays at or below ``max_bytes_per_s`` (0 = no limit)."""
+
+    def __init__(self, max_bytes_per_s: int, clock=time.monotonic, sleep=time.sleep) -> None:
+        self.max = max_bytes_per_s
+        self.clock, self.sleep = clock, sleep
+        self.start = clock()
+        self.done = 0
+
+    def add(self, n: int) -> None:
+        if self.max <= 0:
+            return
+        self.done += n
+        ahead = self.done / self.max - (self.clock() - self.start)
+        if ahead > 0:
+            self.sleep(ahead)
+
+
+def _check_disk(folder: Path, need: int) -> None:
+    free = shutil.disk_usage(folder).free
+    if free - need < FREE_MARGIN_BYTES:
+        raise OSError(
+            f"{folder}: {need / 1e9:.1f} GB still to download but only {free / 1e9:.1f} GB free "
+            f"(keeping {FREE_MARGIN_BYTES / 1e9:.1f} GB spare): free some disk space first"
+        )
+
+
+def _fetch(
+    asset: Asset, target: Path, progress: Callable[[str], None], throttle: _Throttle | None = None
+) -> None:
     """Download one asset to ``target`` via ``target.part``, resuming a partial file."""
     part = target.with_name(target.name + ".part")
     have = part.stat().st_size if part.exists() else 0
@@ -104,11 +140,26 @@ def _fetch(asset: Asset, target: Path, progress: Callable[[str], None]) -> None:
             with part.open("ab" if have else "wb") as out:
                 while chunk := resp.read(CHUNK):
                     out.write(chunk)
+                    if throttle:
+                        throttle.add(len(chunk))
     size = part.stat().st_size
     if size != asset.size:
         raise OSError(f"{asset.name}: got {size} bytes, GitHub lists {asset.size}: try again")
     part.rename(target)
     progress(f"{asset.name}: {size} bytes")
+
+
+def _remaining(folder: Path, assets: list[Asset]) -> int:
+    """Bytes still to download (complete parts count 0, ``.part`` files count what is missing)."""
+    need = 0
+    for asset in assets:
+        target = folder / asset.name
+        if target.exists() and target.stat().st_size == asset.size:
+            continue
+        part = target.with_name(target.name + ".part")
+        have = part.stat().st_size if part.exists() else 0
+        need += asset.size - have if have <= asset.size else asset.size
+    return need
 
 
 def download(
@@ -117,18 +168,43 @@ def download(
     instance: str,
     api: str = GITHUB_API,
     progress: Callable[[str], None] = print,
+    max_bytes_per_s: int = 0,
 ) -> list[Path]:
-    """Make sure the release is on disk; returns its parts. Parts already complete are kept."""
+    """Make sure the release is on disk; returns its parts. Parts already complete are kept.
+
+    Refuses (``OSError``) when the disk would have less than ``FREE_MARGIN_BYTES`` left;
+    ``max_bytes_per_s`` > 0 caps the average speed so the connection stays usable.
+    """
     assets = remote_assets(day, instance, api)
     folder = release_folder(archive_dir, day, instance)
-    folder.mkdir(parents=True, exist_ok=True)
+    if not folder.exists():
+        folder.mkdir(parents=True)
+        (folder / MARKER).write_text(f"{tag(day, instance)}\n", encoding="utf-8")
+    need = _remaining(folder, assets)
+    if need:
+        _check_disk(folder, need)
+        progress(f"{tag(day, instance)}: {need / 1e9:.2f} GB to download")
+    throttle = _Throttle(max_bytes_per_s)
     for asset in assets:
         target = folder / asset.name
         if target.exists() and target.stat().st_size == asset.size:
             progress(f"{asset.name}: already here")
             continue
-        _fetch(asset, target, progress)
+        _fetch(asset, target, progress, throttle)
     parts = local_release(archive_dir, day, instance)
     if parts is None:
         raise OSError(f"{folder}: release still incomplete after the download")
     return parts
+
+
+def cleanup(archive_dir: Path, day: str, instance: str) -> int:
+    """Delete a release folder that ``download`` created (it has ``MARKER``); returns bytes freed.
+
+    Folders without the marker (put there by hand) are kept and 0 is returned.
+    """
+    folder = release_folder(archive_dir, day, instance)
+    if not (folder / MARKER).exists():
+        return 0
+    freed = sum(f.stat().st_size for f in folder.iterdir() if f.is_file())
+    shutil.rmtree(folder)
+    return freed

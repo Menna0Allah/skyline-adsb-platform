@@ -17,6 +17,10 @@ def _flag(name: str, default: str = "off") -> bool:
 # Official archive (DATA_CONTRACTS §2): ~3.2 GB per day and instance, so downloading is opt-in.
 ARCHIVE_DIR = Path(os.environ.get("ARCHIVE_DIR", "/data/archive"))
 ARCHIVE_DOWNLOAD = _flag("ADSB_ARCHIVE_DOWNLOAD")
+# Delete a downloaded release after its ingest succeeded (folders put there by hand are always kept)
+ARCHIVE_KEEP = _flag("ADSB_ARCHIVE_KEEP")
+# Average download speed cap in KB/s (0 = no limit), so the connection stays usable
+DOWNLOAD_MAX_KB_S = int(os.environ.get("ADSB_DOWNLOAD_MAX_KB_S", "0") or 0)
 OFFICIAL_INSTANCES = [
     i.strip() for i in os.environ.get("ADSB_OFFICIAL_INSTANCES", "prod-0").split(",") if i.strip()
 ]

@@ -50,8 +50,18 @@ def task_failed(context: dict[str, Any]) -> None:
 
 
 def deadline_missed(**kwargs: Any) -> None:
-    """Deadline alert callback: the nightly run is not done in time (Airflow 3 replaces SLAs)."""
+    """Deadline alert callback: the nightly run is not done in time (Airflow 3 replaces SLAs).
+
+    Airflow passes the run as a dict (``context["dag_run"]``). Backfill runs are not reported:
+    a backfill queues all its days at once, so their "8 h after queued" deadlines say nothing.
+    """
     context = kwargs.get("context") or {}
-    dag_run = context.get("dag_run")
-    run_id = getattr(dag_run, "run_id", kwargs.get("run_id", "?"))
+    dag_run = context.get("dag_run") or {}
+    if not isinstance(dag_run, dict):
+        dag_run = {k: getattr(dag_run, k, None) for k in ("run_id", "run_type")}
+    run_id = dag_run.get("run_id") or kwargs.get("run_id", "?")
+    run_type = str(dag_run.get("run_type") or "")
+    if run_type.lower().endswith("backfill"):
+        log.info("deadline of backfill run %s passed: not alerting", run_id)
+        return
     send(f":hourglass: adsb_daily run {run_id} is not finished by its deadline")

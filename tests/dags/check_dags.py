@@ -41,6 +41,7 @@ def check_daily(bag) -> None:
         "wait_for_official_release",
         "download_official",
         "ingest_official_prod_0",
+        "cleanup_archive",
         "wait_for_live_partitions",
         "clean_positions",
         "build_flights",
@@ -119,6 +120,33 @@ def check_alerts() -> None:
     assert alerts.send("test") is False
     alerts.task_failed({"exception": RuntimeError("boom")})
     alerts.deadline_missed(context={})
+    sent: list[str] = []
+    alerts.send = sent.append  # Airflow passes the run as a dict; backfill runs are not reported
+    alerts.deadline_missed(context={"dag_run": {"run_id": "backfill__x", "run_type": "backfill"}})
+    alerts.deadline_missed(context={"dag_run": {"run_id": "scheduled__y", "run_type": "scheduled"}})
+    assert len(sent) == 1 and "scheduled__y" in sent[0], sent
+
+
+def check_cleanup() -> None:
+    import adsb_daily
+
+    from adsb_lib import settings
+
+    with tempfile.TemporaryDirectory() as tmp:
+        settings.ARCHIVE_DIR = Path(tmp)
+        settings.ARCHIVE_KEEP = False
+        mine = Path(tmp) / "2026-12-12-prod-0"
+        mine.mkdir()
+        (mine / ".downloaded").write_text("x")
+        (mine / "v2026.12.12-planes-readsb-prod-0.tar").write_bytes(b"x" * 10)
+        by_hand = Path(tmp) / "2026-12-13-prod-0"
+        by_hand.mkdir()
+        (by_hand / "v2026.12.13-planes-readsb-prod-0.tar").write_bytes(b"x")
+        from batch.common import official_release as rel
+
+        assert rel.cleanup(Path(tmp), "2026-12-12", "prod-0") > 0 and not mine.exists()
+        assert rel.cleanup(Path(tmp), "2026-12-13", "prod-0") == 0 and by_hand.exists()
+        assert adsb_daily.settings.ARCHIVE_KEEP is False
 
 
 def check_settings() -> None:
@@ -138,6 +166,7 @@ if __name__ == "__main__":
     bag = check_parse()
     for check in (
         lambda: check_daily(bag),
+        check_cleanup,
         lambda: check_hourly(bag),
         check_sensors,
         check_alerts,

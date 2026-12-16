@@ -29,7 +29,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: dq test-dags help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: dq test-dags backfill help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -127,6 +127,14 @@ spark-logs: env-check ## Spark: stdout of a finished YARN application: make spar
 
 airflow: env-check ## Airflow CLI in the scheduler (batch profile): make airflow CMD="dags list"
 	$(COMPOSE) exec -T airflow-scheduler airflow $(CMD)
+
+# A run at D+1 03:00 UTC processes day D, so FROM/TO (data days) are shifted by one day here.
+backfill: env-check ## adsb_daily for data days FROM..TO, one at a time: make backfill FROM=2026-12-13 TO=2026-12-15 [DRY=1]
+	@test -n "$(FROM)" && test -n "$(TO)" || { echo "usage: make backfill FROM=YYYY-MM-DD TO=YYYY-MM-DD [DRY=1]"; exit 2; }
+	$(COMPOSE) exec -T airflow-scheduler airflow backfill create --dag-id adsb_daily \
+	  --from-date "$$(date -u -d '$(FROM) +1 day' +%Y-%m-%dT03:00:00+00:00)" \
+	  --to-date "$$(date -u -d '$(TO) +1 day' +%Y-%m-%dT03:00:00+00:00)" \
+	  --max-active-runs 1 $(if $(DRY),--dry-run,)
 
 airflow-check: env-check ## Airflow: version, providers, DAG import errors, HiveServer2 + Spark connections
 	@bash infra/scripts/airflow-check.sh

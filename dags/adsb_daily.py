@@ -7,7 +7,9 @@ One Spark job at a time (they share the 6 GB YARN pool with Flink job 2):
 1. ``wait_for_official_release``: the release files are on disk (``ADSB_ARCHIVE_DOWNLOAD=off``, the
    default: you put days in ``data/archive/``), or GitHub has published it (``on``);
 2. ``download_official``: only with ``ADSB_ARCHIVE_DOWNLOAD=on`` (~3.2 GB per day and instance);
-3. ``ingest_official_<instance>`` for each of ``ADSB_OFFICIAL_INSTANCES`` (default ``prod-0``);
+3. ``ingest_official_<instance>`` for each of ``ADSB_OFFICIAL_INSTANCES`` (default ``prod-0``),
+   then ``cleanup_archive`` deletes the tars it downloaded (not with ``ADSB_ARCHIVE_KEEP=on``, never
+   folders put there by hand);
 4. ``wait_for_live_partitions``: all 24 ``raw/live`` hours of D, only with ``ADSB_REQUIRE_LIVE=on``;
 5. ``clean_positions`` → ``build_flights`` → ``reconcile`` → ``daily_kpis`` → ``run_checks`` (fails
    the run on an ``error`` check, DATA_CONTRACTS §12) → ``publish_kpis``;
@@ -17,7 +19,7 @@ One Spark job at a time (they share the 6 GB YARN pool with Flink job 2):
 
 Every job overwrites only its own day, so a re-run (or ``catchup``) gives the same result. Retries 3
 with exponential backoff; a failed task, and a run not finished 8 h after it was queued, post to
-Slack.
+Slack (not for backfill runs: a backfill queues all its days at once, see ``alerts``).
 """
 
 from __future__ import annotations
@@ -116,7 +118,12 @@ with DAG(
             return []
         done = []
         for instance in settings.OFFICIAL_INSTANCES:
-            parts = rel.download(settings.ARCHIVE_DIR, day, instance)
+            parts = rel.download(
+                settings.ARCHIVE_DIR,
+                day,
+                instance,
+                max_bytes_per_s=settings.DOWNLOAD_MAX_KB_S * 1024,
+            )
             done += [str(p) for p in parts]
         return done
 
@@ -130,6 +137,22 @@ with DAG(
         )
         for instance in settings.OFFICIAL_INSTANCES
     ]
+
+    @task
+    def cleanup_archive(day: str) -> int:
+        from batch.common import official_release as rel
+
+        if settings.ARCHIVE_KEEP:
+            print("ADSB_ARCHIVE_KEEP=on: keeping the release files")
+            return 0
+        freed = 0
+        for instance in settings.OFFICIAL_INSTANCES:
+            n = rel.cleanup(settings.ARCHIVE_DIR, day, instance)
+            folder = rel.release_folder(settings.ARCHIVE_DIR, day, instance)
+            what = f"deleted, {n / 1e9:.2f} GB freed" if n else "kept (not downloaded by the DAG)"
+            print(f"{folder}: {what}")
+            freed += n
+        return freed
 
     wait_live = PythonSensor(
         task_id="wait_for_live_partitions",
@@ -178,6 +201,7 @@ with DAG(
         wait_release,
         download_official(DAY),
         *ingests,
+        cleanup_archive(DAY),
         wait_live,
         clean,
         flights,

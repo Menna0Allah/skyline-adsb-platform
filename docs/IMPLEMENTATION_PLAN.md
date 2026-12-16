@@ -132,7 +132,7 @@ Tasks
 - [x] 6.2 Spark jobs in `batch/jobs/` with `--dt` and local-mode tests: `ingest_official`, `clean_positions`, `build_flights`, `daily_kpis`, `reconcile`, `compact_small_files`, `publish_kpis`.
 - [x] 6.3 `batch/quality/`: checks (row count > threshold, null ratio, ranges, duplicate rate < 0.5%, freshness) writing to `dq_results`; DAG fails on breach.
 - [x] 6.4 DAG `adsb_daily` + DAG `adsb_hourly_partitions`; retries, SLA, failure callback.
-- [ ] 6.5 Backfill the last 30 days (ask me before downloading; filter to region immediately and delete staging tars).
+- [ ] 6.5 Backfill the last 30 days (owner 2026-12-16: 3 days on this connection) (ask me before downloading; filter to region immediately and delete staging tars).
 - [ ] 6.6 Grafana **Trends** dashboard on `adsb_daily`.
 
 Acceptance ★
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — 6.5 backfill (code ✅, download + runs pending)
+- Decision (owner, 2026-12-16): backfill the **last 3 days** (2026-12-13 … 2026-12-15) instead of 30: GitHub lists 103.2 GB for the 30 prod-0 days (2.8–3.8 GB each) ≈ 4.6 days of downloading at ~0.25 MB/s; 3 days = 6.7 GB new (2026-12-14 3.27 GB + 2026-12-15 3.42 GB; 2026-12-13 is on disk) ≈ 7.5 h. Consecutive days, so each run's D-1 refresh is exercised. Phase 6 acceptance "30 backfilled days / 30 days of KPIs" becomes **3 days** for this machine.
+- Done: `official_release`: `.downloaded` marker in folders the download creates; `cleanup` deletes only those; disk check (refuses unless 2 GB stay free); `_Throttle` speed cap. DAG: `cleanup_archive` after ingest (`ADSB_ARCHIVE_KEEP`), download speed `ADSB_DOWNLOAD_MAX_KB_S`. `alerts.deadline_missed`: reads the run from the dict Airflow passes (it printed `?` before) and skips backfill runs (Airflow 3.4.1 `create_dagrun(state=QUEUED)` for every backfill day at once → `queued_at` deadlines would all fire). `make backfill FROM TO [DRY=1]` (`airflow backfill create`, logical date = data day + 1 at 03:00, max 1 active run). RUNBOOK §7 backfill steps, `.env.example`, compose.
+- Evidence (mine): `make test-dags` passed (new task order, cleanup keeps hand-made folders, backfill deadline not alerted); `make test-batch` **47 passed** (+3: marker + cleanup, full disk refuses before any byte, throttle).
+- Next: owner sets `.env`, dry run, then the 3-day backfill (`make backfill FROM=2026-12-13 TO=2026-12-15`); check all runs green, reconcile rows per day, data/archive empty except the hand-made days.
 
 ### 2026-12-16 — 6.4 DAGs `adsb_daily` + `adsb_hourly_partitions` ✅
 - Done: `dags/adsb_daily.py` (CronTriggerTimetable 03:00 UTC, D = run date − 1 or `dag_run.conf.day`, catchup, 1 active run, 16 tasks in one line so one Spark job runs at a time: release sensor → download (opt-in) → ingest per instance (1 executor) → live sensor (opt-in) → clean → flights → reconcile → kpis → `run_checks` → publish → D-1 refresh behind a ShortCircuit (WebHDFS: clean D-1 exists) → MSCK all daily tables (`none_failed`) → compaction), `dags/adsb_hourly_partitions.py` (:15 hourly, MSCK raw live). `dags/adsb_lib/`: `settings` (env switches), `alerts` (Slack webhook or log; task failure + Deadline Alert 8 h), `hdfs` (WebHDFS exists/list), `hive` (MSCK), `spark` (`batch/<pkg>/<job>.py` paths). `batch/common/official_release.py` (stdlib: release on disk, GitHub release assets, resumable `.part` download with size check). Compose: Airflow `PYTHONPATH=/opt/adsb`, `data/archive` mount (`ARCHIVE_MOUNT_MODE`, ro by default), `ADSB_*` switches; `.env.example`. `make test-dags` (`tests/dags/check_dags.py`, plain asserts in the Airflow image), part of `make test`. Docs: RUNBOOK §7 + commands, ARCHITECTURE §3.7, CLAUDE.md §8.

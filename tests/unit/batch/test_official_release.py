@@ -88,3 +88,41 @@ def test_not_published(tmp_path: Path, github) -> None:
     github.published = False
     with pytest.raises(rel.ReleaseNotPublished):
         rel.download(tmp_path, DAY, INSTANCE, api=github.api)
+
+
+def test_download_marks_its_folder_and_cleanup_deletes_only_marked(tmp_path: Path, github) -> None:
+    rel.download(tmp_path, DAY, INSTANCE, api=github.api, progress=lambda m: None)
+    folder = rel.release_folder(tmp_path, DAY, INSTANCE)
+    assert (folder / rel.MARKER).exists()
+    assert rel.cleanup(tmp_path, DAY, INSTANCE) == sum(map(len, PARTS.values())) + len(
+        rel.tag(DAY, INSTANCE) + "\n"
+    )
+    assert not folder.exists()
+
+    folder.mkdir()  # put there by hand: no marker, never deleted, and download does not mark it
+    rel.download(tmp_path, DAY, INSTANCE, api=github.api, progress=lambda m: None)
+    assert not (folder / rel.MARKER).exists()
+    assert rel.cleanup(tmp_path, DAY, INSTANCE) == 0 and folder.exists()
+
+
+def test_download_refuses_when_disk_is_full(tmp_path: Path, github, monkeypatch) -> None:
+    monkeypatch.setattr(rel, "FREE_MARGIN_BYTES", 10**15)
+    with pytest.raises(OSError, match="free some disk space"):
+        rel.download(tmp_path, DAY, INSTANCE, api=github.api, progress=lambda m: None)
+    assert github.ranges == []  # nothing downloaded
+
+
+def test_throttle_sleeps_to_the_cap() -> None:
+    now = [0.0]
+    slept: list[float] = []
+
+    def sleep(s: float) -> None:
+        slept.append(s)
+        now[0] += s
+
+    t = rel._Throttle(1000, clock=lambda: now[0], sleep=sleep)
+    t.add(500)  # 0.5 s worth at 1000 B/s, 0 s elapsed
+    t.add(500)
+    assert slept == [0.5, 0.5]
+    rel._Throttle(0, clock=lambda: 0.0, sleep=sleep).add(10**9)  # 0 = no limit
+    assert len(slept) == 2

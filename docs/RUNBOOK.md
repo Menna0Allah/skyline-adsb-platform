@@ -365,6 +365,8 @@ DAGs start **paused** (`AIRFLOW__CORE__DAGS_ARE_PAUSED_AT_CREATION`). `adsb_dail
 | Setting (`.env`) | Default | Meaning |
 |---|---|---|
 | `ADSB_ARCHIVE_DOWNLOAD` | `off` | `off`: wait for files you put in `data/archive/<day>-<instance>/`. `on`: download from GitHub (~3.2 GB per day and instance; resumable `.part` files) — also set `ARCHIVE_MOUNT_MODE=rw` and recreate the Airflow containers |
+| `ADSB_ARCHIVE_KEEP` | `off` | `off`: `cleanup_archive` deletes a release the DAG downloaded once its ingest succeeded (only folders with the `.downloaded` marker; days you put there by hand are kept). `on`: keep the tars |
+| `ADSB_DOWNLOAD_MAX_KB_S` | `0` | average download speed cap in KB/s (0 = none); e.g. `150` leaves part of a ~250 KB/s line free. The download refuses to start when less than 2 GB would stay free on disk |
 | `ADSB_OFFICIAL_INSTANCES` | `prod-0` | comma list (`prod-0,staging-0,mlatonly-0`); each adds an ingest task and its download |
 | `ADSB_REQUIRE_LIVE` | `off` | `on`: wait (≤ 6 h) for all 24 `raw/live` hours of the day before cleaning |
 | `ADSB_DAILY_START` | `2026-12-13` | first data day of the schedule |
@@ -374,6 +376,18 @@ retries 3 (5 → 10 → 20 min), then Slack (`SLACK_WEBHOOK_URL`; empty = log on
 queued also alerts (Airflow 3 Deadline Alert, the successor of SLAs). A red `run_checks` = a data-quality `error`
 check: read why with the beeline query of DATA_CONTRACTS §12, fix, then clear the task. Ingest runs with **one**
 executor in the DAG so it fits next to Flink job 2 in the 6 GB YARN pool.
+
+**Backfill (task 6.5).** Downloads are big (~3.3 GB per day, ≈ 3.7 h at 0.25 MB/s): ask before starting one.
+1. `.env`: `ADSB_ARCHIVE_DOWNLOAD=on`, `ARCHIVE_MOUNT_MODE=rw`, `ADSB_DAILY_START=<first day>`, optionally
+   `ADSB_DOWNLOAD_MAX_KB_S`; then `make up PROFILE=batch` (recreates the Airflow containers).
+2. `make backfill FROM=2026-12-13 TO=2026-12-15 DRY=1` lists the runs, without `DRY=1` creates them. Runs go one
+   at a time, oldest first; each downloads its day, ingests it, deletes the tars and builds everything else.
+   Follow them in the UI (http://localhost:8081, filter run type *backfill*) or with
+   `make airflow CMD="backfill list --dag-id adsb_daily"`.
+3. A day whose download broke resumes from its `.part` files on the task's retry. Days already in HDFS are
+   recomputed (idempotent). The 8 h deadline alert is not sent for backfill runs (they are all queued at once).
+4. Afterwards set `ADSB_ARCHIVE_DOWNLOAD=off` and `ARCHIVE_MOUNT_MODE=ro` again.
+Free a stuck download folder by hand: delete `data/archive/<day>-prod-0/` (only if it has `.downloaded`).
 
 **Stopping a `dags test`.** Ctrl+C stops only `docker compose exec` on your side; the test keeps running in the
 scheduler and keeps submitting Spark jobs. Find and stop it:
