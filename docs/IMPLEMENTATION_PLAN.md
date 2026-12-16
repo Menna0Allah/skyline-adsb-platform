@@ -83,7 +83,7 @@ Tasks
 - [x] 3.8 Grafana container with provisioned InfluxDB datasource and **Live Airspace v1**: stat tiles, geomap, aircraft by altitude band, alerts table.
 - [x] 3.9 Tests: MiniCluster test that feeds fixture events (incl. duplicates, late and invalid ones) and asserts window outputs, DLQ count and alerts.
 
-Acceptance ★ (demo to me)
+Acceptance ★ (demo to me) — ✅ passed 2026-12-16 (see PROGRESS LOG)
 - `make up PROFILE=realtime && make submit-realtime && make replay DATE=<fixture day> SPEED=10 SCENARIO=demo`
 - YARN UI shows the Flink app RUNNING; Flink UI shows checkpoints completing < 10 s.
 - Grafana Live Airspace shows aircraft on the map within 30 s and the injected 7700 alert in the table and as an annotation.
@@ -185,6 +185,16 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-16 — Phase 3 acceptance demo ✅ (Phase 3 complete)
+- Done: owner ran `make up PROFILE=realtime && make submit-realtime && make replay DATE=2026-12-13 SPEED=10 SCENARIO=demo DETACH=1`, then `make inject-fixtures` (new: 8 invalid fixtures + 1 event ×3 with the same `event_id`, hex `017ff9`, written to the spool as producer `acceptance`). New helpers: `make dedupe-check` (Flux) and job counters in `make status-realtime` (valid, DLQ by reason, dedupe drops, alerts); unit test `test_inject.py` (Python 94/94).
+- Evidence (all 5 criteria pass):
+  1. YARN `application_…_0002` `State : RUNNING`; Flink job RUNNING; checkpoints `completed 15  failed 0`, end-to-end p50 864 ms, max 1,340 ms (< 10 s).
+  2. Map shows aircraft within seconds of the replay (69 aircraft in the last 2 min); `squawk_7700` DEMO7700 in the alerts table and as a red annotation (owner); InfluxDB `alerts` last hour: squawk_7700 1, rapid_descent 1, signal_lost 10.
+  3. `adsb.positions.dlq`: all 8 fixture events with `"error_reason":"schema_violation"` and their `error_detail` (bad hex, lat, altitude, speed, squawk, source, missing `event_ts`, unknown field); counter `dlq_schema_violation` 10 = 8 fixtures + 2 real archive records with `gs_kt` > 800.
+  4. Duplicates: `dedupeDroppedId` 2 (3 copies → 1), `make dedupe-check` → `_value 1`; plus the MiniCluster test (3.9).
+- Issues / decisions: (1) In the rehearsal one checkpoint was counted as failed: it was triggered while tasks were still deploying (no history entry); the demo run had 0 failed. (2) The holding scenario (+8 min) was not part of the check. (3) Still open: ADR-0008 window-latency measurement (Phase 8 tuning), Spark `clean` must apply the near-duplicate rule (Phase 5/6).
+- Next: owner tags `phase-3-done`; then Phase 4 (HBase per-aircraft state) — plan first.
 
 ### 2026-12-16 — 3.8 Grafana + Live airspace v1 ✅
 - Done: compose service `grafana` (`grafana/grafana:13.4.0`, profiles realtime + batch, `127.0.0.1:3000`, 512 MiB, dark theme, Africa/Cairo, no calls home, volume `grafana-data`). Provisioning: datasource `InfluxDB adsb` (uid `influxdb-adsb`, Flux, read-only `INFLUXDB_GRAFANA_TOKEN`), file provider for `dashboards/json/` (folder ADS-B, UI saves off). `dashboards/json/live_airspace.json` (home dashboard, refresh 10 s, last 30 min): 6 stat tiles with sparklines (aircraft now, departures and arrivals in the last hour, alerts 15 min, emergency squawks 30 min with red background, military now), geomap of the latest position per aircraft in the last 2 min (plane icon rotated by track, colour by altitude band, details on click), alerts table (severity colours, readable alert names), aircraft by altitude band (stacked), arrivals/departures per airport (top 10), annotations for emergency squawks (red) and rapid descents (orange), variables country / altitude / airport, footer "Data: adsb.lol (ODbL 1.0)". One fixed colour per metric. `make up` refuses `GRAFANA_ADMIN_PASSWORD=change-me`. Docs: RUNBOOK §3, §4.1, §4.3, Dashboards; DATA_CONTRACTS §4, §7; VERSIONS.
