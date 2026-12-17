@@ -186,6 +186,13 @@ Acceptance ★
 - Next: …
 -->
 
+### 2026-12-17 — 8.1 Failure drill preparation (owner runs pending)
+- Authorized order: owner requested Phase 8 work before closing Phase 7; screenshots, Grafana v2 ideas, and `phase-7-done` remain pending.
+- Prepared: RUNBOOK §5.6–5.12 maps all six Architecture §5 failures to prior evidence and pending procedures. §5.7 has PowerShell commands for a five-minute Kafka outage, Flume buffering, spool/Kafka deltas, and HDFS row/unique-offset reconciliation against the drill's Kafka offset ranges on the populated stack.
+- Review findings: killing the single NodeManager affects both jobs and requires explicit checkpoint restores; HBase can couple job 1 to an HDFS outage; no dedicated quota alert is provisioned; Airflow catchup does not retry failed runs. InfluxDB rebuild tooling and the remaining exact drill commands still need verification/preparation. No architecture decisions changed.
+- Evidence: documentation/source inspection only; no outage, download, live API call, or acceptance run performed. Task 8.1 remains unchecked.
+- Next: owner runs Kafka drill baseline, outage, and recovery in order; record actual output before claiming a pass. Finish remaining drills one at a time, then commit task 8.1.
+
 ### 2026-12-17 — Phase 7 acceptance evidence (screenshots pending)
 - **"No events for 3 min" drill:** owner's replay ended ≈ 06:03:50 UTC (last spool write 06:03) → rule `Firing` at **06:07:10** (Grafana `activeAt`), notification sent to `adsb-slack` at 06:07:48 (fails on purpose: no `SLACK_WEBHOOK_URL`, placeholder; RUNBOOK §4.2b) → replay restarted 06:07:32 (`--use-aliases`, Prometheus `replayer:9101` up=1) → rule back to `inactive` at **≈ 06:08:30**.
 - **Lag during a burst and recovery** (×10 replay, 5 min): peak over 6 min `realtime-metrics` 3,045, `hdfs-archiver` 8,620 → a checkpoint later 400 / 3,818 (saw-tooth of commit-on-checkpoint; never close to the 10,000 rule). Shown on Pipeline health "Consumer lag by group".

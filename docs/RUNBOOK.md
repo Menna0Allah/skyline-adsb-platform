@@ -315,7 +315,10 @@ How to read it:
 
 ## 5. Failure drills
 
-The full set is written in Phase 8 (see `docs/ARCHITECTURE.md` §5). Drills already run:
+Phase 8.1 covers the six failures in `docs/ARCHITECTURE.md` §5. Earlier evidence is kept
+below; the new procedures start at §5.6. A procedure is **pending** until the owner runs it
+and records the key output. Do one drill at a time, with `SOURCE_MODE=replay`, no live API
+calls, no volume deletion, and no official archive download.
 
 ### 5.1 Flume restart and kill during a replay (Phase 2, 2026-12-15)
 
@@ -395,6 +398,247 @@ again into new files; the half-written file of the dead run stays hidden and is 
   FROM=<savepoint>`.
 - Job 2 after a crash: `make submit-archive FROM=hdfs://namenode:8020/flink/checkpoints/<job-id>/chk-<newest>`
   (retained checkpoint); Flink reported `restored: chk-107`, 1 checkpoint 0 failed, `make archive-orphans` 0.
+
+### 5.6 Phase 8.1 acceptance checklist
+
+| Failure | Existing evidence / procedure | Phase 8.1 status |
+|---|---|---|
+| NodeManager killed | §5.2–5.4; both Flink jobs now share this node | Pending combined-job drill (§5.8) |
+| Kafka down 5 min | §5.7 | Procedure ready; owner run pending |
+| NameNode down 10 min | §5.9 | Pending; verify the real-time continuity claim |
+| InfluxDB data lost | §5.10 | Pending isolated rebuild procedure |
+| API request budget exhausted | §5.11 | Pending offline drill and alert gap review |
+| Official release late | §5.12 | Pending isolated sensor timeout/recovery drill |
+
+Record UTC start/end, baseline, observed failure, recovery commands, and pass/fail evidence
+for each drill. Keep Phase 8.1 unchecked until all six have evidence or an explicitly agreed
+change to the requirement. Phase 7 screenshots/ideas/tag remain pending separately.
+
+### 5.7 Kafka down for five minutes (Phase 8.1; NOT YET RUN)
+
+Goal: Flume buffers while Kafka is stopped, then delivers every new spool line; the archiver
+commits every new Kafka coordinate exactly once. Existing topic/spool totals may differ
+because their retention differs, so compare **deltas**, not `make ingest-check`'s lifetime
+difference. Do not reset topics, consumer groups, or Flume state.
+
+Use one PowerShell session at the repository root. No other producer may write during the
+measurement. Stop an existing detached replay first (`make replay-stop`, only if running).
+Do not run batch compaction on raw live data during the Hive checks. Use the already
+prepared 2026-12-13 replay set; if it is missing, stop and report rather than download.
+
+**A. Baseline.** Define helpers (the Compose wrapper checks native-command exit codes):
+
+```powershell
+Set-Location D:\Dev\adsb-platform
+function dc {
+    & docker compose --env-file .env -f infra/docker-compose.yml @args
+    if ($LASTEXITCODE -ne 0) { throw "Compose command failed: $args" }
+}
+$drillTopic = (dc exec -T flume printenv KAFKA_TOPIC_RAW).Trim()
+function Get-DrillOffsets {
+    $rows = dc exec -T kafka /opt/kafka/bin/kafka-get-offsets.sh --bootstrap-server localhost:9092 --topic $drillTopic --time latest
+    $offsets = @{}
+    foreach ($row in $rows) {
+        if ($row -match '^([^:]+):(\d+):(\d+)$') { $offsets[[int]$Matches[2]] = [long]$Matches[3] }
+    }
+    if ($offsets.Count -ne 6) { throw 'Expected six raw-topic partitions; inspect the output.' }
+    return $offsets
+}
+function Get-DrillSpool {
+    $lines = dc exec -T flume bash -c 'shopt -s nullglob; files=(/var/spool/adsb/*.ndjson); if ((${#files[@]})); then cat "${files[@]}" | wc -l; else echo 0; fi'
+    return [long]($lines | Select-Object -Last 1)
+}
+function Get-DrillFlume {
+    $response = dc exec -T flume bash -c 'exec 3<>/dev/tcp/127.0.0.1/${FLUME_MONITORING_PORT:-34545}; printf "GET /metrics HTTP/1.0\r\n\r\n" >&3; cat <&3'
+    $metrics = ($response | Select-Object -Last 1) | ConvertFrom-Json
+    if ($null -eq $metrics.'SOURCE.spool'.EventAcceptedCount -or
+        $null -eq $metrics.'CHANNEL.disk'.ChannelSize -or
+        $null -eq $metrics.'SINK.kafka'.EventDrainSuccessCount) {
+        throw 'Expected Flume counters missing; inspect /metrics before continuing.'
+    }
+    [pscustomobject]@{
+        Accepted = [long]$metrics.'SOURCE.spool'.EventAcceptedCount
+        Channel = [long]$metrics.'CHANNEL.disk'.ChannelSize
+        Sent = [long]$metrics.'SINK.kafka'.EventDrainSuccessCount
+    }
+}
+dc ps
+make status-realtime
+make status-archive
+```
+
+Both jobs must be RUNNING and have completed checkpoints. Paste those lines before proceeding.
+Warm up with a short replay so first-write spool retention cleanup happens **before** the baseline:
+
+```powershell
+make replay DATE=2026-12-13 SPEED=10 START=08:00 DURATION=5
+if ($LASTEXITCODE -ne 0) { throw 'Warm-up replay failed.' }
+Get-DrillFlume
+```
+
+With the replay finished, repeat `Get-DrillFlume` until Channel is 0 and Accepted/Sent stop
+changing. Inspect metrics if any fields are missing; do not treat missing fields as zeros.
+Then capture the baseline:
+
+```powershell
+$drillSpoolBefore = Get-DrillSpool
+$drillFilesBefore = @(dc exec -T flume bash -c 'ls -1 /var/spool/adsb/*.ndjson')
+$drillOffsetsBefore = Get-DrillOffsets
+$drillFlumeBefore = Get-DrillFlume
+if ($drillFlumeBefore.Channel -ne 0) { throw 'Drain Flume before starting.' }
+"Baseline spool=$drillSpoolBefore channel=$($drillFlumeBefore.Channel)"
+$drillOffsetsBefore.GetEnumerator() | Sort-Object Key | Format-Table
+```
+
+**B. Failure.** Stop only Kafka, run the prepared replay for six minutes, and observe buffering.
+`finally` starts Kafka even if the observation fails or the wait is interrupted. The five-minute
+clock starts after Compose confirms Kafka stopped. Keep this PowerShell window open.
+
+```powershell
+try {
+    dc stop kafka
+    $drillOutageStart = [DateTime]::UtcNow
+    "Kafka stopped UTC: $($drillOutageStart.ToString('o'))"
+    make replay DATE=2026-12-13 SPEED=10 START=08:00 DURATION=360 DETACH=1
+    if ($LASTEXITCODE -ne 0) { throw 'Replay failed to start.' }
+    Start-Sleep -Seconds 60
+    Get-DrillFlume
+    dc ps kafka
+    $drillSecondsLeft = [Math]::Ceiling((($drillOutageStart.AddMinutes(5)) - [DateTime]::UtcNow).TotalSeconds)
+    if ($drillSecondsLeft -gt 0) { Start-Sleep -Seconds $drillSecondsLeft }
+    Get-DrillFlume
+} finally {
+    dc start kafka
+    "Kafka start requested UTC: $([DateTime]::UtcNow.ToString('o'))"
+}
+```
+
+Expect Channel > 0 and Accepted increasing while Sent is stalled (an in-flight batch can
+finish at the boundary). The no-events alert may fire; Slack delivery still intentionally
+fails with the placeholder URL. If recovery needs manual intervention, first use `dc start kafka`.
+
+**C. Recovery.** After the six-minute replay ends, wait for Kafka healthy, Flume Channel 0,
+stable Accepted/Sent, both jobs RUNNING, and a new completed archive checkpoint **after**
+catch-up. Repeat these commands as needed; Kafka being started alone is not recovery:
+
+```powershell
+dc ps kafka
+docker ps --filter name=adsb-replayer --format '{{.Names}}'
+Get-DrillFlume
+make status-realtime
+make status-archive
+make status-monitoring
+```
+
+No running `adsb-replayer` means the detached replay ended (its container is auto-removed).
+Do not start another producer before taking the final measurements:
+
+```powershell
+$drillSpoolAfter = Get-DrillSpool
+$drillFilesAfter = @(dc exec -T flume bash -c 'ls -1 /var/spool/adsb/*.ndjson')
+if (@($drillFilesBefore | Where-Object { $_ -notin $drillFilesAfter }).Count) {
+    throw 'Spool retention removed baseline files; spool delta is invalid.'
+}
+$drillOffsetsAfter = Get-DrillOffsets
+$drillExpected = [long]0
+$drillPredicates = foreach ($partition in ($drillOffsetsBefore.Keys | Sort-Object)) {
+    $lo = $drillOffsetsBefore[$partition]
+    $hi = $drillOffsetsAfter[$partition]
+    if ($hi -lt $lo) { throw 'Kafka offsets went backwards.' }
+    $drillExpected += $hi - $lo
+    "(kafka_partition = $partition AND kafka_offset >= $lo AND kafka_offset < $hi)"
+}
+$drillSpoolDelta = $drillSpoolAfter - $drillSpoolBefore
+"Spool delta=$drillSpoolDelta Kafka delta=$drillExpected"
+Get-DrillFlume
+if ($drillExpected -le 0 -or $drillSpoolDelta -ne $drillExpected) {
+    throw 'Spool/Kafka mismatch: keep the evidence and investigate before claiming a pass.'
+}
+make hive-partitions
+if ($LASTEXITCODE -ne 0) { throw 'Partition registration failed.' }
+$drillWhere = $drillPredicates -join ' OR '
+$drillSql = "WITH drill_rows AS (SELECT kafka_partition, kafka_offset FROM adsb.raw_live_positions WHERE $drillWhere UNION ALL SELECT kafka_partition, kafka_offset FROM adsb.raw_live_invalid WHERE $drillWhere) SELECT COUNT(*) AS archived_rows, COUNT(DISTINCT kafka_partition, kafka_offset) AS unique_coordinates FROM drill_rows"
+dc exec -T hiveserver2 beeline -u jdbc:hive2://localhost:10000/default -n hadoop --silent=true --showWarnings=false -e $drillSql
+```
+
+Pass: positive spool delta = Kafka delta = `archived_rows` = `unique_coordinates`, Channel 0,
+both jobs RUNNING with successful checkpoints after catch-up, monitoring targets up. The SQL
+checks only this drill's Kafka offset ranges, including invalid records; it may scan historical
+partitions. A short archive count before the next checkpoint is not a pass: wait for the
+checkpoint and repeat registration/query. A larger count or persistent mismatch needs investigation.
+Flume's file channel provides at-least-once delivery across failures; producer idempotence
+does not by itself prove end-to-end exactly-once delivery. Keep the measured result.
+
+Evidence pending: UTC outage duration; buffered Channel values; spool/Kafka deltas; both Hive
+counts; recovered job/checkpoint and monitoring lines. Stop after a second failed recovery attempt
+and discuss the cause/options. Leave services running after a successful drill.
+
+### 5.8 NodeManager failure with both jobs (pending)
+
+1. Start replay; record both YARN application IDs, Flink job IDs, and newest **completed**
+   checkpoint paths while HDFS is healthy. Capture Kafka offset boundaries and sink baselines.
+2. Kill the NodeManager; kill **both** old YARN applications before bringing the node back,
+   following §5.4. This node hosts both JobManagers as well as both TaskManagers, so automatic
+   TaskManager-only recovery is not the expected path here.
+3. Start the node, wait for healthy, restore each job with its own `FROM=<checkpoint>`.
+   Verify the restored checkpoint IDs in the Flink REST API, new checkpoints, and catch-up.
+4. Compare archive rows/unique Kafka coordinates within the measured offset ranges (§5.7),
+   and verify InfluxDB/HBase state and duplicate-flight checks (§5.3). List archive orphans;
+   review them before any cleanup. Record separate evidence for both sinks/jobs.
+
+Exact commands and baseline queries will be prepared after the Kafka drill; earlier §5.4
+evidence proves job 2 recovery only, not this combined-job run.
+
+### 5.9 NameNode unavailable for ten minutes (pending)
+
+1. Record both jobs' checkpoint paths, current Kafka offsets, and InfluxDB newest point time.
+2. During replay, stop only `namenode` for ten minutes, then start it in a `finally` recovery
+   block. Observe checkpoints, Kafka lag, HBase writes, and InfluxDB freshness throughout.
+3. Wait for HDFS healthy/out of safe mode; restore jobs from retained checkpoints if needed.
+   Verify new checkpoints and archive completeness using the measured Kafka coordinates.
+4. Record whether real-time data continued arriving. Architecture §5 expects continuity,
+   but job 1 also writes HBase (whose storage is HDFS); backpressure may break that claim.
+   If it does, report the evidence and propose a fix or architecture correction for approval.
+
+Do not claim that a Grafana page still loading proves fresh data. Exact commands are pending.
+
+### 5.10 InfluxDB data loss / rebuild (pending isolated procedure)
+
+Use a disposable bucket with the same schema, then delete only that bucket's test data and
+rebuild from retained Kafka or HDFS. Before executing, identify a supported rebuild path,
+bucket routing, credentials scope, and a bounded source range. Compare measurement/series
+counts, timestamps, and representative values before loss and after rebuild; verify normal
+`adsb_live`/`adsb_daily` writes continue. A disposable bucket proves the rebuild mechanism;
+document the additional routing steps required to recover the real bucket.
+
+No live-bucket deletion is authorized by these instructions. There is no verified live-metrics
+backfill command documented yet; implement/validate the missing path before calling this passed.
+
+### 5.11 API budget exhausted (pending offline procedure)
+
+Run the poller against a local fake HTTP endpoint with an isolated budget file and limit 5;
+make no request to adsb.lol and keep the normal source in replay mode. Prove five attempts,
+no sixth HTTP request, persisted exhaustion after restart, wait until reset, and resumed
+requests after a simulated clock advance. Existing offline tests in
+`tests/unit/ingestion/test_budget.py` and `test_poller.py` cover parts of this behavior.
+
+Also inspect `adsb_poller_budget_remaining` and alert behavior. The six provisioned Grafana
+rules have no dedicated quota rule; the no-events rule only detects lack of topic traffic
+(and replay can mask it). Record the gap and agree the intended alert before marking passed.
+
+### 5.12 Official release late (pending isolated procedure)
+
+With archive downloads off, point an isolated sensor run at a missing local date. Verify
+`release_ready` returns false, the sensor reschedules, and a shortened **test-only** timeout
+fails with the failure callback/alert. Keep production timeout 12 h and retries 0 unchanged.
+Verify DAG failure visibility separately: task failure alone is not proof of the Grafana
+failed-DAG rule. Slack delivery remains unverified while the webhook is empty.
+
+Then supply the missing fixture release and clear/re-run the failed sensor; demonstrate
+downstream readiness/idempotent re-run without downloading a real archive or running an
+unbounded backfill. Airflow catchup schedules missed intervals; it does not automatically
+retry a failed historical DAG run when a release arrives. Test that recovery explicitly and
+seek approval for any correction to Architecture §5's catchup claim. Exact commands pending.
 
 ### Dashboards (Grafana)
 - Provisioned from files on every start: datasource `InfluxDB adsb` (uid `influxdb-adsb`, Flux, read-only token)
