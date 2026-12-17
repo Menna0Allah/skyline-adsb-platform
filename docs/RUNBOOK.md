@@ -202,6 +202,7 @@ does **not** change InfluxDB; only `make influx-setup` (buckets, scoped tokens) 
 | HBase REST API (read-only; `/version/cluster`) | http://localhost:8080 |
 | **Airflow** (user `admin`, password `AIRFLOW_ADMIN_PASSWORD`; batch profile) | http://localhost:8081 |
 | Flink UI of job 1 (via the YARN proxy; link printed by `make submit-realtime` / `status-realtime`) | http://localhost:8088/proxy/&lt;application id&gt;/ |
+| **Prometheus** (monitoring profile; Status → Targets shows every scrape) | http://localhost:9090 |
 | Kafka (host tools) | `localhost:29092` |
 | Postgres (host tools) | `localhost:15432` |
 
@@ -232,6 +233,26 @@ How each container decides it is "healthy" (compose healthchecks):
 | airflow-apiserver | `/api/v2/monitor/health` answers (DB migrated, API up) |
 | airflow-scheduler | scheduler health server `:8974/health` |
 | airflow-dag-processor | `airflow jobs check --job-type DagProcessorJob` finds its recent heartbeat |
+
+### 4.2a Metrics (Prometheus, task 7.1)
+`make up PROFILE=monitoring` adds Prometheus, kafka-exporter, node-exporter and cAdvisor (statsd-exporter
+already runs with the batch profile). `make status-monitoring` lists every scrape target: `up`, `DOWN` (its
+service runs but cannot be scraped: a problem, exit 1) or `- (not running)` (its profile is not up).
+
+| Job | Where the numbers come from | Typical use |
+|---|---|---|
+| `kafka` | kafka-exporter → `kafka_consumergroup_lag{consumergroup,topic}`, `kafka_topic_partition_current_offset` | lag of `realtime-metrics` / `hdfs-archiver`, events/s in |
+| `flink` | Flink Prometheus reporter, ports 9250-9259 inside `nodemanager` (4 answer with both jobs) | checkpoints, restarts, records in/out, job counters |
+| `hadoop` | built-in `/prom` of NameNode, DataNode, RM, NM | HDFS capacity, YARN memory |
+| `hbase`, `zookeeper`, `influxdb`, `grafana` | built-in endpoints | service health |
+| `airflow` | Airflow statsd → statsd-exporter (`statsd-mapping.yml`) | `airflow_ti_finish_total{dag_id,task_id,state}`, `airflow_dagrun_duration_seconds` |
+| `ingestion` | replayer :9101 / poller :9102, only while `make replay` / `make poll` run | events written, API budget left |
+| `node`, `cadvisor` | the Docker VM and each container | real memory per container vs its `mem_limit` |
+
+Changing settings: `prometheus.yml` → `make up PROFILE=monitoring` recreates nothing for a file change, so
+`curl -X POST http://localhost:9090/-/reload`. Flink reporter settings (`infra/config/flink/config.yaml`) only
+reach a job when it is submitted: stop it with a savepoint and submit it again. `core-site.xml` changes need the
+four Hadoop daemons recreated, which kills running YARN jobs: stop both Flink jobs with a savepoint first.
 
 ### 4.3 Memory budget (16 GB)
 Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 2026-12-15, right after

@@ -147,7 +147,7 @@ Acceptance ★
 **Goal:** I can see the health of every pipeline and get alerted when something breaks.
 
 Tasks
-- [ ] 7.1 Prometheus + exporters: Kafka (consumer lag), Flink metrics reporter (Prometheus), Airflow (statsd exporter), node/container metrics, poller/replayer metrics.
+- [x] 7.1 Prometheus + exporters: Kafka (consumer lag), Flink metrics reporter (Prometheus), Airflow (statsd exporter), node/container metrics, poller/replayer metrics.
 - [ ] 7.2 Grafana **Pipeline Health** dashboard (panels in ARCHITECTURE §3.9).
 - [ ] 7.3 Grafana alert rules + contact points (Slack webhook, email optional) from ARCHITECTURE §3.9; all provisioned as files.
 - [ ] 7.4 Polish all dashboards: variables, units, color map, thresholds, descriptions on every panel, dark theme, footer credit, links between dashboards.
@@ -185,6 +185,17 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-17 — 7.1 Prometheus + exporters ✅ (run on the cluster)
+- Evidence (owner, after stop with savepoints → `make down` → up realtime/batch/monitoring → both jobs resubmitted): `make status-monitoring` → every target of a running service `up` (cadvisor, node, kafka-exporter, zookeeper, 4 × hadoop, 2 × hbase, influxdb, grafana, statsd-exporter, prometheus; replayer/poller "not running"), "all running targets are scraped". `make lint-infra` → `SUCCESS: /cfg/prometheus.yml is valid`. Flink: 4 processes on 9250-9253 (`realtime_metrics` JM 9250 + TM 9251, `hdfs_archiver` JM 9252 + TM 9253; the status run showed 3 because job 2's TM was still starting).
+- Memory (docker stats, 2026-12-17): prometheus 166 MiB / 512, cadvisor 21 / 192, node-exporter 10 / 64, kafka-exporter 11 / 64, statsd-exporter 10 / 64 → ≈ 0.22 GiB for the whole monitoring profile.
+- Next: 7.2 Grafana Pipeline Health dashboard (ARCHITECTURE §3.9 panels: Kafka lag per group, events/s in, DLQ rate, Flink checkpoint duration/size, restarts, API calls vs budget, Airflow last run status/duration, HDFS capacity, + container memory vs limit).
+
+### 2026-12-17 — 7.1 Prometheus + exporters (code, before the cluster run)
+- Done: `infra/config/prometheus/prometheus.yml` (jobs prometheus, node, cadvisor, kafka, zookeeper, hadoop `/prom`, hbase `/prometheus`, flink `nodemanager:9250-9259`, influxdb, grafana, airflow, ingestion), `statsd-mapping.yml` (Airflow legacy names → `airflow_ti_finish_total{dag_id,task_id,state}`, `airflow_dagrun_duration_seconds{dag_id,state}`, heartbeat, import errors). Compose profile `monitoring`: prometheus v3.17.0 (7 d / 2 GB), kafka-exporter v1.12.0 (`--kafka.version=3.9.0`: Kafka 4 refuses the default 2.0 protocol, KIP-896), node-exporter v1.13.1, cadvisor v0.61.1; statsd-exporter v0.31.0 in profiles batch + monitoring (Airflow resolves the host at start; Airflow `depends_on` it). Metrics on: `hadoop.prometheus.endpoint.enabled` (core-site), Flink `metrics.reporter.prom.*` port 9250-9259 (config.yaml), ZooKeeper `ZOO_CFG_EXTRA` provider :7000, Airflow `AIRFLOW__METRICS__STATSD_*`. Grafana datasource `prometheus-adsb` (not default). `make status-monitoring` (`infra/scripts/monitoring-status.sh`, promtool query), `lint-infra` runs `promtool check config`, `make replay`/`make poll` use `--use-aliases`. `tests/unit/monitoring/test_prometheus_config.py` (10 checks). VERSIONS.md, RUNBOOK §4.2a, `.env.example` (all new vars have compose defaults), CLAUDE.md §8, status.sh.
+- Checked in images before coding: Flink image has `plugins/metrics-prometheus/flink-metrics-prometheus-2.2.2.jar`; ZooKeeper 3.8.6 has the Prometheus provider jar; HBase `/prometheus` 200; InfluxDB `/metrics` OK; Hadoop `/prom` was 404 (needs the core-site flag); Airflow 3.4.1 has statsd 4.0.1, `legacy_names_on` True.
+- Evidence (mine): monitoring tests 10 passed, dashboards tests pass, ruff/black clean, shellcheck clean, `compose config` valid. Real memory before 7.1 (owner, docker stats): ≈ 7.6 GB used of 15 GB (nodemanager 2.96 GiB with both Flink jobs).
+- Next (owner runs): `make stop-realtime`, `make stop-archive` (note savepoints) → `make down` → `make up PROFILE=realtime`, `batch`, `monitoring` (pulls ~260 MB) → `make submit-realtime FROM=…`, `make submit-archive FROM=…` → `make status-monitoring` + `make lint-infra`. Least certain: cAdvisor/node-exporter mounts on Docker Desktop WSL, kafka-exporter vs Kafka 4.4, promtool output parsing in the status script. Then measure monitoring memory (RUNBOOK §4.3 table), commit, 7.2.
 
 ### 2026-12-17 — Phase 6 done ✅ (`phase-6-done`)
 - Owner decision: keep the ground-only flight sessions (no `build_flights` change; they stay visible in Top routes as taxi/ground movements).

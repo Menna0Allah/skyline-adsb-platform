@@ -39,5 +39,15 @@ execution.checkpointing.num-retained: 2
 restart-strategy.type: exponential-delay
 jobmanager.execution.failover-strategy: region
 
+# --- Metrics (task 7.1) -------------------------------------------------------------------------
+# Every JobManager and TaskManager serves Prometheus metrics on the first free port of the range.
+# They all run inside the nodemanager container, so the range must cover every Flink process there
+# (2 jobs × JM + TM = 4) and must match the flink targets in infra/config/prometheus/prometheus.yml.
+# The reporter jar ships with Flink in plugins/metrics-prometheus (shipped to YARN with plugins/).
+metrics.reporter.prom.factory.class: org.apache.flink.metrics.prometheus.PrometheusReporterFactory
+metrics.reporter.prom.port: 9250-9259
+# No filter: at parallelism 2 the operator metrics are a few hundred series, and they hold the jobs'
+# own counters (valid, DLQ, dedupe, alerts) and the Kafka source's pending records.
+
 # --- Java 17 module access (copied from the flink:2.2.2-java17 default config) ------------------
 env.java.opts.all: --add-exports=java.rmi/sun.rmi.registry=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.api=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.file=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.parser=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.tree=ALL-UNNAMED --add-exports=jdk.compiler/com.sun.tools.javac.util=ALL-UNNAMED --add-exports=java.security.jgss/sun.security.krb5=ALL-UNNAMED --add-opens=java.base/java.lang=ALL-UNNAMED --add-opens=java.base/java.net=ALL-UNNAMED --add-opens=java.base/java.io=ALL-UNNAMED --add-opens=java.base/java.nio=ALL-UNNAMED --add-opens=java.base/sun.nio.ch=ALL-UNNAMED --add-opens=java.base/java.lang.reflect=ALL-UNNAMED --add-opens=java.base/java.text=ALL-UNNAMED --add-opens=java.base/java.time=ALL-UNNAMED --add-opens=java.base/java.util=ALL-UNNAMED --add-opens=java.base/java.util.concurrent=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.atomic=ALL-UNNAMED --add-opens=java.base/java.util.concurrent.locks=ALL-UNNAMED

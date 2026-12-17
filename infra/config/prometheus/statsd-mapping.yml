@@ -1,0 +1,36 @@
+# statsd-exporter mapping for Airflow 3.4 metrics (task 7.1).
+# Airflow sends plain statsd with the DAG and task ids inside the metric name ("legacy names",
+# metrics.legacy_names_on = True), e.g. airflow.ti.finish.adsb_daily.build_flights.success.
+# These rules turn the ids into labels; anything not listed falls back to dots → underscores.
+# Timers are in milliseconds; statsd-exporter reports them in seconds (…_seconds summaries).
+defaults:
+  observer_type: summary
+  ttl: 0s                       # keep series between DAG runs (they are rare: one per night)
+
+mappings:
+  # One counter per finished task instance: airflow_ti_finish_total{dag_id, task_id, state}
+  - match: "airflow.ti.finish.*.*.*"
+    name: airflow_ti_finish_total
+    labels: {dag_id: "$1", task_id: "$2", state: "$3"}
+  - match: "airflow.ti.finish"            # same event without ids: counted above already
+    action: drop
+    name: dropped
+
+  # DAG run duration by final state: airflow_dagrun_duration_seconds{dag_id, state}
+  - match: "airflow.dagrun.duration.*.*"
+    name: airflow_dagrun_duration_seconds
+    labels: {state: "$1", dag_id: "$2"}
+  - match: "airflow.dagrun.duration.*"    # untagged copy
+    action: drop
+    name: dropped
+
+  - match: "airflow.dagrun.*.first_task_scheduling_delay"
+    name: airflow_dagrun_first_task_scheduling_delay_seconds
+    labels: {dag_id: "$1"}
+
+  # Scheduler alive: rate(airflow_scheduler_heartbeat_total[1m]) > 0
+  - match: "airflow.scheduler_heartbeat"
+    name: airflow_scheduler_heartbeat_total
+
+  - match: "airflow.dag_processing.import_errors"
+    name: airflow_dag_import_errors

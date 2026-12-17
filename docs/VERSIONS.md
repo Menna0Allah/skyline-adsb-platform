@@ -34,7 +34,11 @@ How versions were verified
 | Postgres | **17.12** | `postgres:17.12` | Hive metastore DB + Airflow DB | [Docker Hub postgres](https://hub.docker.com/_/postgres) |
 | Grafana | **13.4.0** | `grafana/grafana:13.4.0` | Released 2026-12-08. Verified 2026-12-16 (task 3.8): file-provisioned classic dashboard JSON (`schemaVersion` 41) and the built-in InfluxDB (Flux) datasource, geomap, stat, table, time series and bar chart panels; no plugins | [Grafana releases](https://github.com/grafana/grafana/releases) |
 | Prometheus | **3.17.0** | `prom/prometheus:v3.17.0` | Released 2026-12-10 | [Prometheus releases](https://github.com/prometheus/prometheus/releases) |
-| Kafka exporter | 1.9.0 | `danielqsj/kafka-exporter:v1.9.0` | Re-check in Phase 7 | Docker Hub |
+| Kafka exporter | **1.12.0** | `danielqsj/kafka-exporter:v1.12.0` | Released 2026-12-03 (was 1.9.0 at planning). Its default protocol is Kafka 2.0, which Kafka 4 refuses (KIP-896 removed request versions older than 2.1): run with `--kafka.version=3.9.0` | [GitHub releases](https://github.com/danielqsj/kafka_exporter/releases) |
+| statsd exporter | **0.31.0** | `prom/statsd-exporter:v0.31.0` | Released 2026-09-02. Airflow 3.4 statsd → Prometheus (mapping in `infra/config/prometheus/statsd-mapping.yml`) | [GitHub releases](https://github.com/prometheus/statsd_exporter/releases) |
+| node exporter | **1.13.1** | `prom/node-exporter:v1.13.1` | Released 2026-11-19. Sees the WSL 2 VM that runs Docker | [GitHub releases](https://github.com/prometheus/node_exporter/releases) |
+| cAdvisor | **0.61.1** | `ghcr.io/google/cadvisor:v0.61.1` | Released 2026-11-18 (images moved from gcr.io to ghcr.io) | [GitHub releases](https://github.com/google/cadvisor/releases) |
+| Built-in metrics (no exporter) | — | — | Hadoop 3.4 `/prom` (`hadoop.prometheus.endpoint.enabled`), HBase 2.6 `/prometheus`, ZooKeeper 3.8 `PrometheusMetricsProvider` (jar in the image), Flink 2.2 `flink-metrics-prometheus-2.2.2.jar` (in `plugins/metrics-prometheus`), InfluxDB and Grafana `/metrics`. Checked in the images 2026-12-17 | — |
 
 ## 2. Libraries
 

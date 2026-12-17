@@ -1,0 +1,16 @@
+# Grafana datasource for Prometheus (task 7.1): pipeline health (Kafka lag, Flink, Airflow, HDFS,
+# containers). Prometheus runs with the monitoring profile; without it, panels on this datasource
+# show "no data" and nothing else breaks. Not the default: the airspace dashboards use InfluxDB.
+apiVersion: 1
+
+datasources:
+  - name: Prometheus adsb
+    uid: prometheus-adsb      # dashboards refer to this uid
+    type: prometheus
+    access: proxy
+    url: http://prometheus:9090
+    isDefault: false
+    editable: false
+    jsonData:
+      timeInterval: 15s       # = global scrape_interval in infra/config/prometheus/prometheus.yml
+      httpMethod: POST

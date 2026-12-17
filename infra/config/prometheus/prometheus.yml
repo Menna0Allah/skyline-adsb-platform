@@ -1,0 +1,110 @@
+# Prometheus 3.17 scrape configuration (task 7.1, ARCHITECTURE §3.9).
+# Mounted read-only into the prometheus container; reload: make up PROFILE=monitoring (recreates it).
+#
+# Every target is a compose service name on the adsb network. A target whose service belongs to a
+# profile that is not running is simply "down" (up == 0); `make status-monitoring` reports a target
+# as a problem only when its service IS running. Labels: job = what kind of process, instance = host:port.
+global:
+  scrape_interval: 15s          # = the airspace window slide; finer only costs memory
+  scrape_timeout: 10s
+  evaluation_interval: 15s
+  external_labels:
+    platform: adsb
+
+scrape_configs:
+  - job_name: prometheus
+    static_configs:
+      - targets: ["localhost:9090"]
+
+  # --- Host and containers -----------------------------------------------------------------------
+  # node-exporter sees the WSL 2 VM that runs Docker (CPU, memory, disk of the whole stack).
+  - job_name: node
+    static_configs:
+      - targets: ["node-exporter:9100"]
+
+  # cAdvisor: memory/CPU per container; `name` = container name (adsb-kafka-1 …).
+  - job_name: cadvisor
+    scrape_interval: 30s        # cAdvisor collects every 15 s; 30 s halves its series rate
+    static_configs:
+      - targets: ["cadvisor:8080"]
+    metric_relabel_configs:
+      # Keep only Docker containers (id /docker/…), not the VM's own cgroups.
+      - source_labels: [name]
+        regex: ""
+        action: drop
+
+  # --- Messaging ---------------------------------------------------------------------------------
+  # Topic offsets and consumer-group lag (kafka_consumergroup_lag{consumergroup, topic, partition}).
+  # Flink commits offsets on checkpoint, so lag moves in steps of the checkpoint interval.
+  - job_name: kafka
+    static_configs:
+      - targets: ["kafka-exporter:9308"]
+
+  # ZooKeeper's built-in Prometheus provider (ZOO_CFG_EXTRA in compose).
+  - job_name: zookeeper
+    static_configs:
+      - targets: ["zookeeper:7000"]
+
+  # --- Hadoop: built-in /prom endpoint (hadoop.prometheus.endpoint.enabled in core-site.xml) ------
+  - job_name: hadoop
+    metrics_path: /prom
+    static_configs:
+      - targets: ["namenode:9870"]
+        labels: {role: namenode}
+      - targets: ["datanode:9864"]
+        labels: {role: datanode}
+      - targets: ["resourcemanager:8088"]
+        labels: {role: resourcemanager}
+      - targets: ["nodemanager:8042"]
+        labels: {role: nodemanager}
+
+  # --- HBase: built-in /prometheus servlet on the info ports ---------------------------------------
+  - job_name: hbase
+    metrics_path: /prometheus
+    static_configs:
+      - targets: ["hbase-master:16010"]
+        labels: {role: master}
+      - targets: ["hbase-regionserver:16030"]
+        labels: {role: regionserver}
+
+  # --- Flink jobs on YARN ------------------------------------------------------------------------
+  # JobManagers and TaskManagers run as YARN containers INSIDE the nodemanager container. Each process
+  # takes the first free port of metrics.reporter.prom.port (9250-9259, infra/config/flink/config.yaml),
+  # so the ports are not fixed: all ten are listed, and 2 jobs × (1 JM + 1 TM) = 4 of them answer.
+  # Use the metric labels (job_name, tm_id, host) to tell them apart, not the port.
+  - job_name: flink
+    static_configs:
+      - targets:
+          - nodemanager:9250
+          - nodemanager:9251
+          - nodemanager:9252
+          - nodemanager:9253
+          - nodemanager:9254
+          - nodemanager:9255
+          - nodemanager:9256
+          - nodemanager:9257
+          - nodemanager:9258
+          - nodemanager:9259
+
+  # --- Live metrics and dashboards ---------------------------------------------------------------
+  - job_name: influxdb
+    static_configs:
+      - targets: ["influxdb:8086"]
+
+  - job_name: grafana
+    static_configs:
+      - targets: ["grafana:3000"]
+
+  # --- Airflow: statsd (UDP 9125) → statsd-exporter → Prometheus -----------------------------------
+  - job_name: airflow
+    static_configs:
+      - targets: ["statsd-exporter:9102"]
+
+  # --- Producers (one-off containers of profile "tools", up only while they run) -----------------
+  # `make replay` / `make poll` start them with --use-aliases, so the service name resolves.
+  - job_name: ingestion
+    static_configs:
+      - targets: ["replayer:9101"]
+        labels: {producer: replayer}
+      - targets: ["poller:9102"]
+        labels: {producer: poller}

@@ -116,6 +116,12 @@ x-airflow: &airflow
     AIRFLOW_CONN_HIVESERVER2_DEFAULT: '{"conn_type": "hiveserver2", "host": "hiveserver2", "port": 10000, "login": "airflow", "schema": "default", "extra": {"auth_mechanism": "NONE"}}'
     # Failure callbacks (task 6.4); an empty URL means "no Slack", the callback then only logs.
     AIRFLOW_CONN_SLACK_DEFAULT: '{"conn_type": "slackwebhook", "password": "${SLACK_WEBHOOK_URL:-}"}'
+    # Metrics (task 7.1): statsd over UDP to statsd-exporter, which starts with the batch profile
+    # because the statsd client resolves the host when Airflow starts.
+    AIRFLOW__METRICS__STATSD_ON: "True"
+    AIRFLOW__METRICS__STATSD_HOST: statsd-exporter
+    AIRFLOW__METRICS__STATSD_PORT: "9125"
+    AIRFLOW__METRICS__STATSD_PREFIX: airflow
   volumes:
     - ../dags:/opt/airflow/dags:ro
     - ../batch:/opt/adsb/batch:ro                                # Spark jobs, submitted by the DAGs
@@ -129,6 +135,8 @@ x-airflow: &airflow
   depends_on: &airflow-depends
     postgres:
       condition: service_healthy
+    statsd-exporter:
+      condition: service_started
 
 # Settings shared by the Python producers (replayer, replay-prepare, poller): one image.
 x-ingest: &ingest
@@ -272,6 +280,8 @@ services:
       ZOO_4LW_COMMANDS_WHITELIST: ruok,srvr,mntr
       ZOO_AUTOPURGE_PURGEINTERVAL: "24"
       ZOO_ADMINSERVER_ENABLED: "false"
+      # Built-in Prometheus provider (jar in the image's lib/): metrics at :7000/metrics (task 7.1)
+      ZOO_CFG_EXTRA: "metricsProvider.className=org.apache.zookeeper.metrics.prometheus.PrometheusMetricsProvider metricsProvider.httpPort=7000"
     volumes:
       - zookeeper-data:/data
       - zookeeper-datalog:/datalog
@@ -792,6 +802,121 @@ services:
       - ../ingestion:/opt/adsb/ingestion:ro
     mem_limit: ${SPARK_CLIENT_MEM_LIMIT:-1g}
 
+  # --- Monitoring (Phase 7, task 7.1) ---------------------------------------------------------------
+  # Prometheus scrapes every service (infra/config/prometheus/prometheus.yml); Grafana reads it through
+  # the "Prometheus adsb" datasource. Status of every target: make status-monitoring.
+  prometheus:
+    image: prom/prometheus:v3.17.0
+    profiles: [monitoring]
+    hostname: prometheus
+    restart: unless-stopped
+    networks: [adsb]
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.path=/prometheus
+      # 7 days, like adsb_live; the size cap protects the disk if a target explodes in series
+      - --storage.tsdb.retention.time=${PROMETHEUS_RETENTION:-7d}
+      - --storage.tsdb.retention.size=${PROMETHEUS_RETENTION_SIZE:-2GB}
+      - --web.enable-lifecycle          # POST /-/reload after editing prometheus.yml
+    volumes:
+      - ./config/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - prometheus-data:/prometheus
+    ports:
+      - "127.0.0.1:9090:9090"
+    mem_limit: ${PROMETHEUS_MEM_LIMIT:-512m}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9090/-/ready"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+      start_period: 20s
+
+  # Kafka 4 refuses request versions older than 2.1 (KIP-896); the exporter's default protocol is 2.0.
+  kafka-exporter:
+    image: danielqsj/kafka-exporter:v1.12.0
+    profiles: [monitoring]
+    hostname: kafka-exporter
+    restart: unless-stopped
+    networks: [adsb]
+    command:
+      - --kafka.server=kafka:9092
+      - --kafka.version=3.9.0
+      - --topic.filter=^adsb\..*
+      - --group.filter=.*
+    depends_on:
+      kafka:
+        condition: service_healthy
+    mem_limit: ${KAFKA_EXPORTER_MEM_LIMIT:-64m}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9308/healthz"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+
+  # Airflow statsd (UDP 9125) → Prometheus (:9102). Starts with the batch profile: Airflow resolves
+  # this host when it starts, so it must exist whenever Airflow runs.
+  statsd-exporter:
+    image: prom/statsd-exporter:v0.31.0
+    profiles: [batch, monitoring]
+    hostname: statsd-exporter
+    restart: unless-stopped
+    networks: [adsb]
+    command:
+      - --statsd.mapping-config=/etc/statsd/mapping.yml
+      - --statsd.listen-udp=:9125
+      - --statsd.listen-tcp=
+      - --web.listen-address=:9102
+    volumes:
+      - ./config/prometheus/statsd-mapping.yml:/etc/statsd/mapping.yml:ro
+    mem_limit: ${STATSD_EXPORTER_MEM_LIMIT:-64m}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9102/-/healthy"]
+      interval: 20s
+      timeout: 5s
+      retries: 10
+
+  # Host = the WSL 2 VM that runs Docker Desktop: CPU, memory, disk of the whole stack.
+  node-exporter:
+    image: prom/node-exporter:v1.13.1
+    profiles: [monitoring]
+    hostname: node-exporter
+    restart: unless-stopped
+    networks: [adsb]
+    pid: host
+    command:
+      - --path.rootfs=/host
+      - --collector.filesystem.mount-points-exclude=^/(dev|proc|sys|run|var/lib/docker/.+)($|/)
+    volumes:
+      - /:/host:ro
+    mem_limit: ${NODE_EXPORTER_MEM_LIMIT:-64m}
+    healthcheck:
+      test: ["CMD", "wget", "-qO-", "http://localhost:9100/metrics"]
+      interval: 30s
+      timeout: 5s
+      retries: 5
+
+  # Memory and CPU per container: the real use against each mem_limit (16 GB budget, CLAUDE.md §6).
+  cadvisor:
+    image: ghcr.io/google/cadvisor:v0.61.1
+    profiles: [monitoring]
+    hostname: cadvisor
+    restart: unless-stopped
+    networks: [adsb]
+    command:
+      - --docker_only=true
+      - --housekeeping_interval=15s
+      - --store_container_labels=false
+      - --whitelisted_container_labels=com.docker.compose.service
+      - --enable_metrics=cpu,memory,network,oom_event
+    volumes:
+      - /:/rootfs:ro
+      - /var/run:/var/run:ro
+      - /sys:/sys:ro
+      - /var/lib/docker/:/var/lib/docker:ro
+    devices:
+      - /dev/kmsg
+    mem_limit: ${CADVISOR_MEM_LIMIT:-192m}
+
 networks:
   adsb:
     name: ${COMPOSE_PROJECT_NAME:-adsb}-net
@@ -813,3 +938,4 @@ volumes:
   influxdb-data:    # InfluxDB buckets (adsb_live 7 d, adsb_daily kept)
   influxdb-config:  # influx CLI config inside the container
   grafana-data:     # Grafana users, preferences, sessions (dashboards come from files)
+  prometheus-data:  # Prometheus TSDB (7 d / 2 GB, whichever comes first)

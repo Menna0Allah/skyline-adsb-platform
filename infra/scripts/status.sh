@@ -37,6 +37,7 @@ Web UIs (from Windows or WSL):
   HBase REST        http://localhost:8080   (realtime profile, read-only)
   HiveServer2       http://localhost:10002  (batch profile; JDBC jdbc:hive2://localhost:10000)
   Airflow           http://localhost:8081   (batch profile; user admin)
+  Prometheus        http://localhost:9090   (monitoring profile; targets: make status-monitoring)
 EOF
 
 [[ "$healthy" -eq "$total" ]]

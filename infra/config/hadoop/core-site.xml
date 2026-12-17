@@ -22,6 +22,13 @@
     <value>hadoop</value>
   </property>
 
+  <!-- Metrics in Prometheus format at http://<daemon>:<web port>/prom (task 7.1), scraped by
+       infra/config/prometheus/prometheus.yml: NameNode 9870, DataNode 9864, RM 8088, NM 8042. -->
+  <property>
+    <name>hadoop.prometheus.endpoint.enabled</name>
+    <value>true</value>
+  </property>
+
   <!-- Keep deleted files for 1 day (dev safety net); `hdfs dfs -rm -skipTrash` bypasses it. -->
   <property>
     <name>fs.trash.interval</name>

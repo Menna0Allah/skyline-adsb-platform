@@ -29,7 +29,7 @@ define todo
 	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
 endef
 
-.PHONY: dq test-dags backfill test-dashboards help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: status-monitoring dq test-dags backfill test-dashboards help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -66,6 +66,9 @@ down: env-check ## Stop all services (keeps volumes)
 
 status: env-check ## Print health of every running service
 	@bash infra/scripts/status.sh
+
+status-monitoring: env-check ## Prometheus: is every target of a running service scraped? (monitoring profile)
+	@bash infra/scripts/monitoring-status.sh
 
 topics: env-check ## Create Kafka topics (idempotent)
 	$(COMPOSE) exec -T kafka bash /opt/adsb/scripts/create-topics.sh
@@ -146,6 +149,7 @@ logs: env-check ## Follow logs: make logs [SERVICE=kafka]
 	$(COMPOSE) logs -f --tail 100 $(SERVICE)
 
 SHELLCHECK_IMAGE := koalaman/shellcheck:v0.11.0
+PROMETHEUS_IMAGE := prom/prometheus:v3.17.0
 
 lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compose file
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) infra/scripts/*.sh reference-data/download.sh \
@@ -153,6 +157,8 @@ lint-infra: env-check ## Lint shell scripts (shellcheck) and validate the compos
 	  infra/docker/airflow/entrypoint.sh
 	docker run --rm -v "$(CURDIR):/mnt" -w /mnt $(SHELLCHECK_IMAGE) -s bash ingestion/flume/flume-env.sh
 	$(COMPOSE) config -q && echo "compose file: valid"
+	docker run --rm -v "$(CURDIR)/infra/config/prometheus:/cfg:ro" --entrypoint promtool $(PROMETHEUS_IMAGE) \
+	  check config /cfg/prometheus.yml
 
 submit-realtime: env-check ## Build + submit Flink job 1 (realtime-metrics) to YARN [FROM=<savepoint path>]
 	$(MVN) -q -pl realtime-job -am package -DskipTests
@@ -183,7 +189,7 @@ replay-prepare: env-check ## One-off: build the regional replay set for DATE (re
 
 replay: env-check ## Replay a day into the spool: make replay DATE=… SPEED=10 [SCENARIO=demo DURATION=300 START=06:00 LOOP=1 DETACH=1]
 	@test -n "$(DATE)" || { echo "usage: make replay DATE=YYYY-MM-DD [SPEED=10]" >&2; exit 1; }
-	$(COMPOSE) run --rm --build $(if $(DETACH),-d) --name $(COMPOSE_PROJECT)-replayer replayer \
+	$(COMPOSE) run --rm --build --use-aliases $(if $(DETACH),-d) --name $(COMPOSE_PROJECT)-replayer replayer \
 	  ingestion.replayer run --date $(DATE) --speed $(SPEED) \
 	  $(if $(SCENARIO),--scenario $(SCENARIO)) $(if $(DURATION),--duration-s $(DURATION)) \
 	  $(if $(START),--start $(START)) $(if $(LOOP),--loop)
@@ -192,7 +198,7 @@ replay-stop: env-check ## Stop a detached replay (graceful: flushes the spool)
 	docker stop $(COMPOSE_PROJECT)-replayer
 
 poll: env-check ## Live API poller, refuses unless SOURCE_MODE=live: make poll SOURCE_MODE=live CALLS=5
-	$(COMPOSE) run --rm --build $(if $(SOURCE_MODE),-e SOURCE_MODE=$(SOURCE_MODE)) poller \
+	$(COMPOSE) run --rm --build --use-aliases $(if $(SOURCE_MODE),-e SOURCE_MODE=$(SOURCE_MODE)) poller \
 	  ingestion.poller $(if $(CALLS),--max-calls $(CALLS))
 
 inject-fixtures: env-check ## Phase 3 acceptance: spool the invalid fixtures (-> DLQ) + 1 event x3 (dedupe)
