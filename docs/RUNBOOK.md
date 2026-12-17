@@ -346,6 +346,20 @@ Why no duplicates: the checkpoint holds the Kafka offsets *and* the list of file
 from it rewinds the reading position to exactly the data in the committed files. Everything after that is read
 again into new files; the half-written file of the dead run stays hidden and is never committed.
 
+### 5.5 Laptop power loss (Phase 6, 2026-12-17)
+- What happened: power lost at ~02:00 UTC while job 2 ran (backfill had finished). After boot: all 15 services
+  healthy, HDFS safe mode off, YARN had forgotten job 2, Airflow ran the 03:00 schedule normally.
+- **Trap:** Docker Desktop restarted the containers before the `D:` drive was shared into WSL, so every **bind
+  mount came up empty** (Grafana: no dashboards, no datasource, home dashboard error 500; Hadoop/Kafka:
+  empty `/opt/adsb/conf` and `/opt/adsb/scripts`; NodeManager: empty `/data/archive`). Running daemons were
+  fine (their config had been copied at an earlier start), but Grafana and anything reading those folders
+  later were not. Find them: `docker inspect` each container's bind mounts and `ls -A` them.
+- Fix: recreate the affected containers (`docker compose … up -d --force-recreate <services>`). For the
+  Hadoop containers stop job 2 with a savepoint first (`make stop-archive`), recreate, `make submit-archive
+  FROM=<savepoint>`.
+- Job 2 after a crash: `make submit-archive FROM=hdfs://namenode:8020/flink/checkpoints/<job-id>/chk-<newest>`
+  (retained checkpoint); Flink reported `restored: chk-107`, 1 checkpoint 0 failed, `make archive-orphans` 0.
+
 ### Dashboards (Grafana)
 - Provisioned from files on every start: datasource `InfluxDB adsb` (uid `influxdb-adsb`, Flux, read-only token)
   from `dashboards/provisioning/datasources/`, dashboards from `dashboards/json/` into folder **ADS-B**.

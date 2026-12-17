@@ -132,8 +132,8 @@ Tasks
 - [x] 6.2 Spark jobs in `batch/jobs/` with `--dt` and local-mode tests: `ingest_official`, `clean_positions`, `build_flights`, `daily_kpis`, `reconcile`, `compact_small_files`, `publish_kpis`.
 - [x] 6.3 `batch/quality/`: checks (row count > threshold, null ratio, ranges, duplicate rate < 0.5%, freshness) writing to `dq_results`; DAG fails on breach.
 - [x] 6.4 DAG `adsb_daily` + DAG `adsb_hourly_partitions`; retries, SLA, failure callback.
-- [ ] 6.5 Backfill the last 30 days (owner 2026-12-16: 3 days on this connection) (ask me before downloading; filter to region immediately and delete staging tars).
-- [ ] 6.6 Grafana **Trends** dashboard on `adsb_daily`. (JSON + checks done 2026-12-17; visual check pending)
+- [x] 6.5 Backfill the last 30 days (owner 2026-12-16: 3 days on this connection; done 2026-12-16, 3/3 runs success) (ask me before downloading; filter to region immediately and delete staging tars).
+- [x] 6.6 Grafana **Trends** dashboard on `adsb_daily`. (owner saw it with 3 days, 2026-12-17)
 
 Acceptance ★
 - `airflow dags test adsb_daily <date>` succeeds; UI shows all tasks green for 30 backfilled days.
@@ -185,6 +185,20 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-17 — Phase 6: what is left before `phase-6-done` (hand-over note)
+- All 4 acceptance checks have evidence (entries below; "30 days" = 3 days by owner decision). Trends seen by the owner: 3 days, tiles, airports, routes, coverage.
+- Open, in this order:
+  1. **Owner decision pending:** drop ground-only "flights" (never airborne, ~1 min, 50–59/day; they still top Top routes: LTAI-LTAI 117, LLBG-LLBG 96). If yes: `build_flights` keeps a session only if it has ≥ 1 airborne position + test + DATA_CONTRACTS §11, then re-run build_flights → daily_kpis → dq → publish_kpis for 2026-12-13..15 (`make spark-submit JOB=… ARGS="--dt …"`), `make hive-partitions`.
+  2. Power-cut leftovers (RUNBOOK §5.5): `make stop-archive` → recreate namenode datanode resourcemanager nodemanager kafka → `make submit-archive FROM=<savepoint>`.
+  3. Optional: Live airspace demo (realtime profile + `make submit-realtime FROM=<savepoint>` + demo replay), then `make stop-realtime`.
+  4. Owner commits (progress log, RUNBOOK §5.5, any flights change), sets `ADSB_ARCHIVE_DOWNLOAD=off`, `ARCHIVE_MOUNT_MODE=ro`, keeps `ADSB_NIGHTLY=off` while the laptop is not on at 03:00 UTC; tag `phase-6-done`.
+
+### 2026-12-17 — Phase 6 acceptance evidence (backfill, compaction, crash restart)
+- Backfill 2026-12-13..15: all 3 `backfill__…` runs `success` (21:55 → 23:08 UTC, 15/28/30 min; downloads ~12 min each at ~4.4 MB/s, not the 0.25 MB/s planned). `cleanup_archive` deleted each downloaded day; `data/archive` holds only the hand-made folders. Grafana token reads `adsb_daily`: flights 3,288 / 2,875 / 2,797. `ADSB_NIGHTLY=off`: the scheduled run of 2026-12-17 03:00 short-circuited in 9 s.
+- build_flights fix on the data: same-airport flights 757 → 73 on 2026-12-13; the rest are 50–59/day ground-only sessions (median ~1 min) + 20–34 low local flights (open question to the owner: drop ground-only sessions).
+- Compaction swap (35-min replay, 5-min job 2 checkpoints): `dt=2026-12-16/hour=22` 7 → 1 files, `files_before 31 → files_after 25`, 92,806 rows rewritten in 14 s; every hour ≤ 4 files; Hive `count(*)` for the day 535,351 before = 535,351 after. Today's partition is refused ("2026-12-16 is not closed yet").
+- Laptop lost power at ~02:00 UTC: all 15 services came back healthy, HDFS safe mode off; job 2 restarts from its last retained checkpoint `chk-107` (RUNBOOK §5).
 
 ### 2026-12-17 — 6.6 Grafana Trends dashboard (code ✅, visual check pending) + build_flights fix
 - Done: `dashboards/json/trends.json` (uid `trends`, Cairo time, default 30 d, link to Live airspace): 6 stat tiles for the latest day (flights, aircraft, positions, avg flight time, emergency, military; sparkline + % change), flights & aircraft per day (bars), live-capture coverage (reconcile day/window, live + replay), busiest airports (departures + arrivals, stacked, top 10), top routes (table with gauges, 15), top airlines / aircraft types (top 10), peak hours heatmap (Cairo start hour × UTC day), emergency & military per day, ODbL footer. All 14 queries run against InfluxDB (2026-12-13: 3,288 flights, coverage replay 31.4 % / window 99.9 %, LLBG 292 dep / 508 arr, PGT 241, A20N 419). `tests/unit/dashboards/test_dashboards.py` (also in `make test-python`; `make test-dashboards`): both dashboards credit adsb.lol, Cairo time, read-only, our datasource, a description per panel, no overlapping panels, unique uids; Trends reads only `adsb_daily`/`daily_kpis`, every metric it asks for is written by `daily_kpis` and every metric is shown. RUNBOOK dashboards, CLAUDE.md §8.
