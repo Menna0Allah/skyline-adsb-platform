@@ -1,0 +1,17 @@
+# Grafana alerting (task 7.3): where alerts go. Provisioned on every start; not editable in the UI.
+# SLACK_WEBHOOK_URL comes from .env through compose. Without a webhook compose passes a placeholder
+# that cannot be reached: the alert still fires and shows in Alerting → Alert rules, only the Slack
+# message fails (logged by Grafana). Email is optional and not set up (no SMTP in this stack).
+apiVersion: 1
+
+contactPoints:
+  - orgId: 1
+    name: adsb-slack
+    receivers:
+      - uid: adsb-slack
+        type: slack
+        disableResolveMessage: false
+        settings:
+          url: $SLACK_WEBHOOK_URL
+          title: '{{ template "default.title" . }}'
+          text: '{{ template "default.message" . }}'

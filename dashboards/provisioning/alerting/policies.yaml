@@ -1,0 +1,18 @@
+# Notification policy (task 7.3): every ADS-B alert goes to Slack. Critical alerts (emergency squawk)
+# are sent at once and repeated hourly while they last; the rest are grouped per rule.
+apiVersion: 1
+
+policies:
+  - orgId: 1
+    receiver: adsb-slack
+    group_by: [grafana_folder, alertname]
+    group_wait: 30s
+    group_interval: 5m
+    repeat_interval: 4h
+    routes:
+      - receiver: adsb-slack
+        object_matchers:
+          - [severity, "=", critical]
+        group_wait: 0s
+        group_interval: 1m
+        repeat_interval: 1h

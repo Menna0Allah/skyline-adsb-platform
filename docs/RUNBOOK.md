@@ -254,6 +254,21 @@ Changing settings: `prometheus.yml` → `make up PROFILE=monitoring` recreates n
 reach a job when it is submitted: stop it with a savepoint and submit it again. `core-site.xml` changes need the
 four Hadoop daemons recreated, which kills running YARN jobs: stop both Flink jobs with a savepoint first.
 
+### 4.2b Alerts (Grafana, task 7.3)
+Rules, contact point and policy are files in `dashboards/provisioning/alerting/`, loaded when Grafana starts
+(after editing: `docker compose … up -d --force-recreate grafana`; log line `finished to provision alerting`).
+List and state: http://localhost:3000/alerting/list (folder ADS-B). Slack: set `SLACK_WEBHOOK_URL` in `.env`;
+without it the alerts still fire in Grafana and only the Slack post fails (placeholder URL).
+
+| Alert | Severity | Fires when | First thing to check |
+|---|---|---|---|
+| Emergency squawk | critical | a `critical` row (squawk 7500/7600/7700) in InfluxDB `alerts`, last 2 min; one alert per aircraft | Live airspace, search the hex |
+| No events for 3 min | warning | nothing written to `adsb.positions.raw` for 3 min (also if kafka-exporter vanishes) | `make status`, `make logs SERVICE=flume`; **normal while no replay runs** |
+| Kafka consumer lag above 10,000 | warning | a group's lag stayed > 10,000 for 6 min (never dropped at a checkpoint) | `make status-realtime` / `status-archive` |
+| DLQ share above 5 % | warning | > 5 % of events invalid, for 5 min | read a few DLQ messages (error reason) |
+| Flink checkpoints failing | critical | ≥ 3 failed checkpoints of one job in 30 min | HDFS health, Flink UI checkpoints tab |
+| Airflow DAG run failed | critical | a failed run of a batch DAG in the last hour | Airflow UI, red task log, RUNBOOK §7 |
+
 ### 4.3 Memory budget (16 GB)
 Limits come from `.env`. "Idle" was measured with `docker stats --no-stream` on 2026-12-15, right after
 `make up PROFILE=core` + `make smoke-core` (no jobs running).

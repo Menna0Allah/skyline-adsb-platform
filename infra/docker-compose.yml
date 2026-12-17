@@ -474,6 +474,9 @@ services:
       INFLUXDB_ORG: ${INFLUXDB_ORG:?set in .env}
       INFLUXDB_BUCKET_LIVE: ${INFLUXDB_BUCKET_LIVE:?set in .env}
       INFLUXDB_GRAFANA_TOKEN: ${INFLUXDB_GRAFANA_TOKEN:?run make influx-setup}
+      # Read by dashboards/provisioning/alerting/contact-points.yaml (task 7.3). Without a webhook the
+      # placeholder is unreachable on purpose: alerts still fire in Grafana, only the Slack post fails.
+      SLACK_WEBHOOK_URL: ${SLACK_WEBHOOK_URL:-http://127.0.0.1:9/slack-webhook-not-set}
     volumes:
       - ../dashboards/provisioning:/etc/grafana/provisioning:ro
       - ../dashboards/json:/etc/grafana/dashboards:ro
