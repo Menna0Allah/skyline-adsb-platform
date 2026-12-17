@@ -64,6 +64,13 @@ def test_dashboard_basics(path: Path) -> None:
             assert p["datasource"]["uid"] == uid, p["title"]
             assert all(t["datasource"]["uid"] == uid for t in p["targets"]), p["title"]
             assert p.get("description"), f"{p['title']}: every panel explains itself"
+            assert p["fieldConfig"]["defaults"].get("unit"), f"{p['title']}: every panel has a unit"
+
+
+@pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
+def test_links_to_every_other_dashboard(path: Path) -> None:
+    others = {f"/d/{load(o)['uid']}" for o in DASHBOARDS if o != path}
+    assert {link["url"] for link in load(path)["links"]} == others
 
 
 @pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
@@ -98,7 +105,6 @@ def test_trends_reads_only_real_daily_kpis() -> None:
 
 def test_pipeline_health() -> None:
     d = load(REPO / "dashboards" / "json" / "pipeline_health.json")
-    assert {link["url"] for link in d["links"]} == {"/d/live-airspace", "/d/trends"}
     exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
     text = " ".join(exprs)
     # ARCHITECTURE §3.9: lag per group, events in, DLQ, checkpoints, restarts, API budget,
@@ -117,6 +123,45 @@ def test_pipeline_health() -> None:
         assert metric in text, metric
     # A regex over metric names inside rate() fails in Prometheus ("same labelset")
     assert not any("__name__=~" in e for e in exprs)
-    for p in d["panels"]:
-        if p["type"] != "text":
-            assert p["fieldConfig"]["defaults"]["unit"], f"{p['title']}: every panel has a unit"
+
+
+# One color per meaning across all dashboards (ARCHITECTURE §3.9 style rules, task 7.4).
+COLORS = {
+    "emergency": "#F2495C",
+    "military": "#FF9830",
+    "departures": "#73BF69",
+    "arrivals": "#B877D9",
+    "positions": "#4FC4CF",
+    "aircraft": "#5794F2",
+    "flights": "#8AB8FF",
+}
+
+
+def colored_series() -> list[tuple[str, str, str]]:
+    """(dashboard, series or stat title, fixed color) for every fixed color."""
+    out = []
+    for path in DASHBOARDS:
+        for p in load(path)["panels"]:
+            fc = p.get("fieldConfig", {})
+            color = fc.get("defaults", {}).get("color", {}).get("fixedColor")
+            if color and p["type"] == "stat":
+                out.append((path.name, p["title"], color))
+            for o in fc.get("overrides", []):
+                for prop in o["properties"]:
+                    if prop["id"] == "color" and isinstance(prop.get("value"), dict):
+                        out.append(
+                            (path.name, str(o["matcher"]["options"]), prop["value"]["fixedColor"])
+                        )
+    return out
+
+
+def test_one_color_per_meaning() -> None:
+    for dashboard, name, color in colored_series():
+        if name.startswith("adsb."):  # a Kafka topic (Pipeline health), not a flight metric
+            continue
+        words = set(re.findall(r"[a-z]+", name.lower()))
+        # Most specific first: "Emergency flights" is an emergency color, not a flights color.
+        meaning = next((m for m in COLORS if m in words), None)
+        if meaning:
+            expected = COLORS[meaning]
+            assert color == expected, f"{dashboard}: {name} is {color}, {meaning} is {expected}"

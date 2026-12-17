@@ -32,7 +32,18 @@
       "type": "link",
       "url": "/d/live-airspace",
       "icon": "dashboard",
-      "targetBlank": false
+      "targetBlank": false,
+      "keepTime": false,
+      "includeVars": false
+    },
+    {
+      "title": "Pipeline health",
+      "type": "link",
+      "url": "/d/pipeline-health",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "keepTime": false,
+      "includeVars": false
     }
   ],
   "annotations": {
@@ -84,13 +95,13 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#5794F2"
+            "fixedColor": "#8AB8FF"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "#5794F2",
+                "color": "#8AB8FF",
                 "value": null
               }
             ]
@@ -149,13 +160,13 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#73BF69"
+            "fixedColor": "#5794F2"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "#73BF69",
+                "color": "#5794F2",
                 "value": null
               }
             ]
@@ -214,13 +225,13 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#B877D9"
+            "fixedColor": "#4FC4CF"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "#B877D9",
+                "color": "#4FC4CF",
                 "value": null
               }
             ]
@@ -502,7 +513,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#5794F2"
+                  "fixedColor": "#8AB8FF"
                 }
               }
             ]
@@ -517,7 +528,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#73BF69"
+                  "fixedColor": "#5794F2"
                 }
               }
             ]
@@ -795,7 +806,7 @@
                 "id": "color",
                 "value": {
                   "mode": "fixed",
-                  "fixedColor": "#5794F2"
+                  "fixedColor": "#8AB8FF"
                 }
               },
               {
@@ -858,7 +869,7 @@
           "min": 0,
           "color": {
             "mode": "fixed",
-            "fixedColor": "#5794F2"
+            "fixedColor": "#8AB8FF"
           },
           "custom": {
             "fillOpacity": 85,
@@ -917,7 +928,7 @@
           "min": 0,
           "color": {
             "mode": "fixed",
-            "fixedColor": "#FF9830"
+            "fixedColor": "#8AB8FF"
           },
           "custom": {
             "fillOpacity": 85,
@@ -975,7 +986,8 @@
             "scaleDistribution": {
               "type": "linear"
             }
-          }
+          },
+          "unit": "short"
         },
         "overrides": []
       },

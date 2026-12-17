@@ -411,6 +411,11 @@ again into new files; the half-written file of the dead run stays hidden and is 
   dashboard = no published day in the range (widen it, or `make spark-submit JOB=batch/jobs/publish_kpis.py
   ARGS="--dt …"`). `make test-dashboards` checks every JSON file (and that Trends asks only for metrics
   `daily_kpis` writes).
+- Style rules (task 7.4, checked by `make test-dashboards`): every dashboard links to the other two, Cairo time,
+  dark theme, ODbL footer, every panel has a unit and a description, one color per meaning everywhere —
+  emergency `#F2495C` red, military `#FF9830` orange, departures `#73BF69` green, arrivals `#B877D9` purple,
+  positions `#4FC4CF` teal, aircraft `#5794F2` blue, flights `#8AB8FF` light blue (Pipeline health: events blue,
+  valid green, DLQ red, lag orange, job 2 purple). Screenshots for the README: `docs/img/<dashboard uid>.png`.
 - **Pipeline health** (`/d/pipeline-health`, task 7.2): Prometheus datasource `Prometheus adsb` (uid
   `prometheus-adsb`), so it needs the monitoring profile. Rows: tiles (events in, lag per Flink group, DLQ share,
   Flink restarts, HDFS used) → Kafka events per topic and lag per group → job 1 valid/DLQ/duplicates/alerts and

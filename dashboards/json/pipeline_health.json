@@ -33,14 +33,18 @@
       "type": "link",
       "url": "/d/live-airspace",
       "icon": "dashboard",
-      "targetBlank": false
+      "targetBlank": false,
+      "keepTime": false,
+      "includeVars": false
     },
     {
       "title": "Trends",
       "type": "link",
       "url": "/d/trends",
       "icon": "dashboard",
-      "targetBlank": false
+      "targetBlank": false,
+      "keepTime": false,
+      "includeVars": false
     }
   ],
   "annotations": {

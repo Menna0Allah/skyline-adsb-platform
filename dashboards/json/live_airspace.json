@@ -27,7 +27,26 @@
   "liveNow": false,
   "schemaVersion": 41,
   "version": 1,
-  "links": [],
+  "links": [
+    {
+      "title": "Trends",
+      "type": "link",
+      "url": "/d/trends",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "keepTime": false,
+      "includeVars": false
+    },
+    {
+      "title": "Pipeline health",
+      "type": "link",
+      "url": "/d/pipeline-health",
+      "icon": "dashboard",
+      "targetBlank": false,
+      "keepTime": false,
+      "includeVars": false
+    }
+  ],
   "annotations": {
     "list": [
       {
@@ -526,13 +545,13 @@
         "defaults": {
           "color": {
             "mode": "fixed",
-            "fixedColor": "#A8A85C"
+            "fixedColor": "#FF9830"
           },
           "thresholds": {
             "mode": "absolute",
             "steps": [
               {
-                "color": "#A8A85C",
+                "color": "#FF9830",
                 "value": null
               }
             ]
@@ -610,7 +629,8 @@
                 "value": 35000
               }
             ]
-          }
+          },
+          "unit": "none"
         },
         "overrides": [
           {
@@ -834,7 +854,8 @@
               "type": "auto"
             },
             "filterable": false
-          }
+          },
+          "unit": "none"
         },
         "overrides": [
           {

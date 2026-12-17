@@ -186,6 +186,12 @@ Acceptance ★
 - Next: …
 -->
 
+### 2026-12-17 — 7.4 Dashboard polish (code ✅, screenshots + owner's look pending)
+- Done: every dashboard links to the other two (Live airspace had none; Trends lacked Pipeline health). Units on the 3 panels without one (Live map + alerts table `none`, Trends peak-hours heatmap `short`). One color per meaning across dashboards: aircraft blue `#5794F2`, flights light blue `#8AB8FF`, positions teal `#4FC4CF`, departures green, arrivals purple, emergency red, military orange (fixed: Trends Aircraft was green = departures, Positions purple = arrivals, Live Military olive vs Trends orange). Already in place and kept: Cairo time, dark theme, ODbL footer, a description on every panel, variables on Live airspace (country, alt_band, airport); Trends and Pipeline health show the whole region/stack, so no variables. Tests: unit on every panel, links to every other dashboard, color map (`test_one_color_per_meaning`). RUNBOOK dashboards style rules.
+- Open: the "Grafana v2 ideas" carried since Phase 4 are not written down anywhere in the repo; asked the owner to list them.
+- Evidence (mine): dashboards + alerting + monitoring tests 29 passed, ruff/black clean.
+- Next: owner takes `docs/img/live-airspace.png`, `trends.png`, `pipeline-health.png` during a replay; 7.3 drill (replay-stop → No events Firing); then Phase 7 acceptance → tag `phase-7-done`.
+
 ### 2026-12-17 — 7.3 Grafana alert rules + contact point (code ✅, acceptance drill pending)
 - Done: `dashboards/provisioning/alerting/` — `rules.yaml` (group `airspace` 30 s: Emergency squawk from InfluxDB `alerts` severity critical, one instance per hex/type; group `pipeline` 1 m: No events for 3 min (`increase(raw offsets[3m]) < 1`, no data = alerting), Kafka consumer lag (`min_over_time(lag[6m:30s]) > 10000`: the saw-tooth of commit-on-checkpoint never trips it, a stuck job does), DLQ share > 5 % for 5 m, ≥ 3 failed checkpoints in 30 min, Airflow failed DAG run in 1 h), `contact-points.yaml` (Slack, `$SLACK_WEBHOOK_URL`), `policies.yaml` (critical: no wait, repeat 1 h; rest grouped, repeat 4 h). Compose: Grafana gets `SLACK_WEBHOOK_URL` with an unreachable placeholder default (an empty URL is refused). `tests/unit/dashboards/test_alerting.py` (5 checks). RUNBOOK §4.2b.
 - Decision (mine, tell the owner): lag rule uses "never below 10,000 within 6 min" instead of a plain "> 10,000 for 5 min", because job 2 commits offsets only every 5 min and its lag legitimately passes 10,000 during a ×10 replay.
