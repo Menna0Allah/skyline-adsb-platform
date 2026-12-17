@@ -16,7 +16,7 @@ import yaml
 
 REPO = Path(__file__).resolve().parents[3]
 PROM_DIR = REPO / "infra" / "config" / "prometheus"
-MONITORING = ["prometheus", "kafka-exporter", "statsd-exporter", "node-exporter", "cadvisor"]
+MONITORING = ["prometheus", "kafka-exporter", "statsd-exporter", "node-exporter"]
 
 
 def load_yaml(path: Path) -> dict:

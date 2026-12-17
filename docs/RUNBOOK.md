@@ -235,7 +235,7 @@ How each container decides it is "healthy" (compose healthchecks):
 | airflow-dag-processor | `airflow jobs check --job-type DagProcessorJob` finds its recent heartbeat |
 
 ### 4.2a Metrics (Prometheus, task 7.1)
-`make up PROFILE=monitoring` adds Prometheus, kafka-exporter, node-exporter and cAdvisor (statsd-exporter
+`make up PROFILE=monitoring` adds Prometheus, kafka-exporter and node-exporter (statsd-exporter
 already runs with the batch profile). `make status-monitoring` lists every scrape target: `up`, `DOWN` (its
 service runs but cannot be scraped: a problem, exit 1) or `- (not running)` (its profile is not up).
 
@@ -247,7 +247,7 @@ service runs but cannot be scraped: a problem, exit 1) or `- (not running)` (its
 | `hbase`, `zookeeper`, `influxdb`, `grafana` | built-in endpoints | service health |
 | `airflow` | Airflow statsd → statsd-exporter (`statsd-mapping.yml`) | `airflow_ti_finish_total{dag_id,task_id,state}`, `airflow_dagrun_duration_seconds` |
 | `ingestion` | replayer :9101 / poller :9102, only while `make replay` / `make poll` run | events written, API budget left |
-| `node`, `cadvisor` | the Docker VM and each container | real memory per container vs its `mem_limit` |
+| `node` | the WSL 2 VM that runs Docker | memory/CPU/disk of the whole stack. Per container: `docker stats --no-stream` (cAdvisor was tried in 7.2 and removed: on Docker Desktop it cannot reach Docker's containerd socket, so it sees no containers) |
 
 Changing settings: `prometheus.yml` → `make up PROFILE=monitoring` recreates nothing for a file change, so
 `curl -X POST http://localhost:9090/-/reload`. Flink reporter settings (`infra/config/flink/config.yaml`) only
@@ -394,8 +394,15 @@ again into new files; the half-written file of the dead run stays hidden and is 
   00:00 UTC (shown 02:00 Cairo). Filled by `publish_kpis` in the nightly DAG; a day appears after its run. Stat
   tiles show the latest day in the range; top lists and busiest airports are sums over the range. Empty
   dashboard = no published day in the range (widen it, or `make spark-submit JOB=batch/jobs/publish_kpis.py
-  ARGS="--dt …"`). `make test-dashboards` checks both JSON files (and that Trends asks only for metrics
+  ARGS="--dt …"`). `make test-dashboards` checks every JSON file (and that Trends asks only for metrics
   `daily_kpis` writes).
+- **Pipeline health** (`/d/pipeline-health`, task 7.2): Prometheus datasource `Prometheus adsb` (uid
+  `prometheus-adsb`), so it needs the monitoring profile. Rows: tiles (events in, lag per Flink group, DLQ share,
+  Flink restarts, HDFS used) → Kafka events per topic and lag per group → job 1 valid/DLQ/duplicates/alerts and
+  checkpoint duration → checkpoint size, failed checkpoints/restarts, TaskManager heap → Airflow tasks, DAG run
+  duration, scheduler → Docker VM memory, HDFS capacity, API budget. Airflow panels stay empty until a DAG runs
+  with the monitoring profile up; API budget only in live mode. Lag of `hdfs-archiver` rises for up to 5 min
+  during a replay and drops at each checkpoint (it commits offsets on checkpoint): that is normal.
 
 ## 7. Nightly batch (Airflow, task 6.4)
 

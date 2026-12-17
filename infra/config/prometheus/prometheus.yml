@@ -22,17 +22,6 @@ scrape_configs:
     static_configs:
       - targets: ["node-exporter:9100"]
 
-  # cAdvisor: memory/CPU per container; `name` = container name (adsb-kafka-1 …).
-  - job_name: cadvisor
-    scrape_interval: 30s        # cAdvisor collects every 15 s; 30 s halves its series rate
-    static_configs:
-      - targets: ["cadvisor:8080"]
-    metric_relabel_configs:
-      # Keep only Docker containers (id /docker/…), not the VM's own cgroups.
-      - source_labels: [name]
-        regex: ""
-        action: drop
-
   # --- Messaging ---------------------------------------------------------------------------------
   # Topic offsets and consumer-group lag (kafka_consumergroup_lag{consumergroup, topic, partition}).
   # Flink commits offsets on checkpoint, so lag moves in steps of the checkpoint interval.
@@ -66,6 +55,12 @@ scrape_configs:
         labels: {role: master}
       - targets: ["hbase-regionserver:16030"]
         labels: {role: regionserver}
+    metric_relabel_configs:
+      # One metric NAME per region (regions_namespace_adsb_table_…_region_<hash>_metric_…): ~500
+      # names that change with every split. Table totals are in the regionserver's own metrics.
+      - source_labels: [__name__]
+        regex: "regions_namespace_.*"
+        action: drop
 
   # --- Flink jobs on YARN ------------------------------------------------------------------------
   # JobManagers and TaskManagers run as YARN containers INSIDE the nodemanager container. Each process

@@ -186,6 +186,13 @@ Acceptance ★
 - Next: …
 -->
 
+### 2026-12-17 — 7.2 Grafana Pipeline health dashboard (code ✅, owner's visual check pending)
+- Done: `dashboards/json/pipeline_health.json` (uid `pipeline-health`, Cairo time, refresh 30 s, last 3 h, links to Live airspace + Trends, 19 panels + ODbL footer; every panel has a unit and a description; fixed colors: events blue, valid green, DLQ red, lag orange, job 2 purple). Panels = ARCHITECTURE §3.9: events in, lag per consumer group, DLQ share (alert line 5 %), Flink restarts, HDFS used, events/s per topic, job 1 valid/DLQ/duplicates/alerts, checkpoint duration + size, failed checkpoints/restarts, TM heap, Airflow tasks by state, DAG run duration, scheduler heartbeat + import errors, Docker VM memory, HDFS capacity, API budget. `test_dashboards.py`: datasource per dashboard (Pipeline health = Prometheus), all §3.9 metrics present, no `__name__=~` inside `rate()`, units.
+- Decision (owner, 2026-12-17): **cAdvisor removed.** v0.61's Docker factory needs Docker's containerd socket, which Docker Desktop (WSL 2) does not expose (`Registration of the docker container factory failed: … containerd`), so it saw only the VM (69 series, no container names). Per-container memory stays `docker stats`; the VM total comes from node-exporter.
+- Fix: HBase per-region metrics dropped in Prometheus (`regions_namespace_.*`, ~510 metric names that change with region splits).
+- Evidence (mine): all 27 queries run against the live Prometheus with status success (2 first failed with HTTP 422: a `__name__=~` regex across several counters inside `rate()` → rewritten as a sum per counter); Airflow + API budget return 0 series as expected (no DAG run since monitoring started, replay mode). Dashboard + monitoring tests 20 passed, ruff/black clean.
+- Next: owner looks at the dashboard during a replay; then 7.3 alert rules + contact points as files.
+
 ### 2026-12-17 — 7.1 Prometheus + exporters ✅ (run on the cluster)
 - Evidence (owner, after stop with savepoints → `make down` → up realtime/batch/monitoring → both jobs resubmitted): `make status-monitoring` → every target of a running service `up` (cadvisor, node, kafka-exporter, zookeeper, 4 × hadoop, 2 × hbase, influxdb, grafana, statsd-exporter, prometheus; replayer/poller "not running"), "all running targets are scraped". `make lint-infra` → `SUCCESS: /cfg/prometheus.yml is valid`. Flink: 4 processes on 9250-9253 (`realtime_metrics` JM 9250 + TM 9251, `hdfs_archiver` JM 9252 + TM 9253; the status run showed 3 because job 2's TM was still starting).
 - Memory (docker stats, 2026-12-17): prometheus 166 MiB / 512, cadvisor 21 / 192, node-exporter 10 / 64, kafka-exporter 11 / 64, statsd-exporter 10 / 64 → ≈ 0.22 GiB for the whole monitoring profile.

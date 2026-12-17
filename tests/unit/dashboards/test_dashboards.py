@@ -15,6 +15,8 @@ import pytest
 REPO = Path(__file__).resolve().parents[3]
 DASHBOARDS = sorted((REPO / "dashboards" / "json").glob("*.json"))
 DATASOURCE_UID = "influxdb-adsb"
+# Pipeline health reads Prometheus (task 7.2); the airspace dashboards read InfluxDB.
+DATASOURCE_BY_DASHBOARD = {"pipeline_health.json": "prometheus-adsb"}
 CREDIT = "adsb.lol</a> (ODbL 1.0)"
 
 
@@ -39,7 +41,11 @@ def queries(dashboard: dict) -> list[tuple[str, str]]:
 
 
 def test_found_dashboards() -> None:
-    assert {p.name for p in DASHBOARDS} >= {"live_airspace.json", "trends.json"}
+    assert {p.name for p in DASHBOARDS} >= {
+        "live_airspace.json",
+        "trends.json",
+        "pipeline_health.json",
+    }
 
 
 @pytest.mark.parametrize("path", DASHBOARDS, ids=lambda p: p.name)
@@ -54,7 +60,9 @@ def test_dashboard_basics(path: Path) -> None:
     assert len(ids) == len(set(ids))
     for p in d["panels"]:
         if p["type"] != "text":
-            assert p["datasource"]["uid"] == DATASOURCE_UID, p["title"]
+            uid = DATASOURCE_BY_DASHBOARD.get(path.name, DATASOURCE_UID)
+            assert p["datasource"]["uid"] == uid, p["title"]
+            assert all(t["datasource"]["uid"] == uid for t in p["targets"]), p["title"]
             assert p.get("description"), f"{p['title']}: every panel explains itself"
 
 
@@ -86,3 +94,29 @@ def test_trends_reads_only_real_daily_kpis() -> None:
         used |= set(re.findall(r'r\.metric == "([a-z_]+)"', q))
     assert used and used <= known, used - known
     assert used == known, f"metrics not shown on Trends: {sorted(known - used)}"
+
+
+def test_pipeline_health() -> None:
+    d = load(REPO / "dashboards" / "json" / "pipeline_health.json")
+    assert {link["url"] for link in d["links"]} == {"/d/live-airspace", "/d/trends"}
+    exprs = [t["expr"] for p in d["panels"] for t in p.get("targets", [])]
+    text = " ".join(exprs)
+    # ARCHITECTURE §3.9: lag per group, events in, DLQ, checkpoints, restarts, API budget,
+    # Airflow runs, HDFS capacity
+    for metric in (
+        "kafka_consumergroup_lag",
+        "kafka_topic_partition_current_offset",
+        "flink_jobmanager_job_lastCheckpointDuration",
+        "flink_jobmanager_job_lastCheckpointSize",
+        "flink_jobmanager_job_numRestarts",
+        "adsb_poller_budget_remaining",
+        "airflow_ti_finish_total",
+        "airflow_dagrun_duration_seconds",
+        "fs_namesystem_capacity_total",
+    ):
+        assert metric in text, metric
+    # A regex over metric names inside rate() fails in Prometheus ("same labelset")
+    assert not any("__name__=~" in e for e in exprs)
+    for p in d["panels"]:
+        if p["type"] != "text":
+            assert p["fieldConfig"]["defaults"]["unit"], f"{p['title']}: every panel has a unit"
