@@ -186,6 +186,13 @@ Acceptance ★
 - Next: …
 -->
 
+### 2026-12-17 — Phase 6 done ✅ (`phase-6-done`)
+- Owner decision: keep the ground-only flight sessions (no `build_flights` change; they stay visible in Top routes as taxi/ground movements).
+- Power-cut leftovers cleared (both Flink jobs RUNNING, no empty mounts); Live airspace demo done.
+- `.env` back to safe defaults: `ADSB_ARCHIVE_DOWNLOAD=off`, `ARCHIVE_MOUNT_MODE=ro`, `ADSB_NIGHTLY=off` (laptop not on at 03:00 UTC), `SOURCE_MODE=replay`; Airflow recreated with `make up PROFILE=batch`.
+- Carried forward: ADR-0008 latency measurement → Phase 8; Grafana v2 ideas → Phase 7.4.
+- Next: Phase 7 (monitoring, alerting, pipeline health): plan for 7.1 first.
+
 ### 2026-12-17 — Phase 6: what is left before `phase-6-done` (hand-over note)
 - All 4 acceptance checks have evidence (entries below; "30 days" = 3 days by owner decision). Trends seen by the owner: 3 days, tiles, airports, routes, coverage.
 - Open, in this order:
