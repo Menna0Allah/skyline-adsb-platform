@@ -148,9 +148,9 @@ Acceptance ★
 
 Tasks
 - [x] 7.1 Prometheus + exporters: Kafka (consumer lag), Flink metrics reporter (Prometheus), Airflow (statsd exporter), node/container metrics, poller/replayer metrics.
-- [ ] 7.2 Grafana **Pipeline Health** dashboard (panels in ARCHITECTURE §3.9).
-- [ ] 7.3 Grafana alert rules + contact points (Slack webhook, email optional) from ARCHITECTURE §3.9; all provisioned as files.
-- [ ] 7.4 Polish all dashboards: variables, units, color map, thresholds, descriptions on every panel, dark theme, footer credit, links between dashboards.
+- [x] 7.2 Grafana **Pipeline Health** dashboard (panels in ARCHITECTURE §3.9).
+- [x] 7.3 Grafana alert rules + contact points (Slack webhook, email optional) from ARCHITECTURE §3.9; all provisioned as files.
+- [x] 7.4 Polish all dashboards: variables, units, color map, thresholds, descriptions on every panel, dark theme, footer credit, links between dashboards.
 
 Acceptance
 - Stopping the replayer triggers "no events for 3 min" alert in Slack (or the alert list).
@@ -185,6 +185,12 @@ Acceptance ★
 - Issues / decisions: …
 - Next: …
 -->
+
+### 2026-12-17 — Phase 7 acceptance evidence (screenshots pending)
+- **"No events for 3 min" drill:** owner's replay ended ≈ 06:03:50 UTC (last spool write 06:03) → rule `Firing` at **06:07:10** (Grafana `activeAt`), notification sent to `adsb-slack` at 06:07:48 (fails on purpose: no `SLACK_WEBHOOK_URL`, placeholder; RUNBOOK §4.2b) → replay restarted 06:07:32 (`--use-aliases`, Prometheus `replayer:9101` up=1) → rule back to `inactive` at **≈ 06:08:30**.
+- **Lag during a burst and recovery** (×10 replay, 5 min): peak over 6 min `realtime-metrics` 3,045, `hdfs-archiver` 8,620 → a checkpoint later 400 / 3,818 (saw-tooth of commit-on-checkpoint; never close to the 10,000 rule). Shown on Pipeline health "Consumer lag by group".
+- **Unit + description on every panel:** enforced for all 3 dashboards by `test_dashboard_basics` (29 dashboard/alerting/monitoring tests pass).
+- **Open:** screenshots `docs/img/live-airspace.png`, `trends.png`, `pipeline-health.png` (owner, during a replay); owner to list the "Grafana v2 ideas" (or drop them). Then tag `phase-7-done`.
 
 ### 2026-12-17 — 7.4 Dashboard polish (code ✅, screenshots + owner's look pending)
 - Done: every dashboard links to the other two (Live airspace had none; Trends lacked Pipeline health). Units on the 3 panels without one (Live map + alerts table `none`, Trends peak-hours heatmap `short`). One color per meaning across dashboards: aircraft blue `#5794F2`, flights light blue `#8AB8FF`, positions teal `#4FC4CF`, departures green, arrivals purple, emergency red, military orange (fixed: Trends Aircraft was green = departures, Positions purple = arrivals, Live Military olive vs Trends orange). Already in place and kept: Cairo time, dark theme, ODbL footer, a description on every panel, variables on Live airspace (country, alt_band, airport); Trends and Pipeline health show the whole region/stack, so no variables. Tests: unit on every panel, links to every other dashboard, color map (`test_one_color_per_meaning`). RUNBOOK dashboards style rules.
