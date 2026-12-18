@@ -8,6 +8,10 @@ Phase 5 reads directly from Kafka, independently of InfluxDB and HBase. Its raw 
 
 This guide describes the existing implementation. The [implementation plan](IMPLEMENTATION_PLAN.md) records Phase 5 acceptance as passed on 2026-12-16. **★ marks the most important files to study first.** See the [Phase 3 reference](PHASE_3_REFERENCE.md) and [Phase 4 reference](PHASE_4_REFERENCE.md) for the live branch.
 
+The [Phase 6 reference](PHASE_6_REFERENCE.md) follows this archive into Airflow-managed Spark cleaning, flight reconstruction, coverage checks, daily KPIs, and the Trends dashboard, with the connecting files and their locations.
+
+The [Phase 7 reference](PHASE_7_REFERENCE.md) explains monitoring of archive consumer lag, Flink checkpoints, HDFS capacity, and downstream Airflow processing.
+
 ## 1. How phases 3, 4, and 5 connect
 
 ```text

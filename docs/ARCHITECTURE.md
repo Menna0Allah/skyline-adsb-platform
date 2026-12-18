@@ -195,7 +195,8 @@ End-to-end visibility: replay/receiver mode ≈ 15–30 s; live API mode ≈ pol
 
 | Failure | Expected behavior | Drill (documented in RUNBOOK.md) |
 |---|---|---|
-| Flink TaskManager killed | job restarts from last checkpoint; no loss, no duplicates in sinks | `docker kill` the NodeManager container, watch restart, compare counts |
+| Flink TaskManager process fails while the JobManager survives | Flink's restart strategy restores task state from the latest completed checkpoint; external sinks retain their documented guarantees | Isolate a TaskManager process failure and verify restored state and sink outputs |
+| NodeManager or JobManager fails | Whole-application recovery is manual on this single-node, non-HA deployment; YARN is limited to one attempt to prevent an empty-state restart | Restore each affected job with `FROM=<completed checkpoint/savepoint>`; verify the restored checkpoint ID and outputs (RUNBOOK §5.4, §5.8) |
 | Kafka down | Flume buffers in File channel; catches up when Kafka returns | stop Kafka 5 min, verify no gap in `raw/live` |
 | HDFS down | real-time dashboards continue (InfluxDB); archiver resumes from Kafka offsets | stop NameNode 10 min |
 | InfluxDB lost | rebuild live metrics by replaying Kafka (≤ 7 d) or from HDFS | delete bucket, run backfill job |

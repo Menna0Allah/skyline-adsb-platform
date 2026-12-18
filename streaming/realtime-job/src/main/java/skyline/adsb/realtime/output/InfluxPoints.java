@@ -53,6 +53,9 @@ public final class InfluxPoints {
         return LineProtocol.measurement("airport_movements")
                 .tag("airport_icao", m.airportCode)
                 .tag("direction", m.direction)
+                // Different aircraft can move at the same airport in the same millisecond.
+                // Keep hex as a field for existing readers; a separate tag makes identity unique.
+                .tag("aircraft_hex", m.hex)
                 .field("count", 1L)
                 .field("hex", m.hex)
                 .field("callsign", m.flight)

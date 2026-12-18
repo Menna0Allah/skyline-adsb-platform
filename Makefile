@@ -1,6 +1,5 @@
 # skyline-adsb-platform: developer entry points.
-# Run from WSL Ubuntu in the repo root. Targets are filled in phase by phase
-# (see docs/IMPLEMENTATION_PLAN.md); unimplemented targets say which phase adds them.
+# Run from WSL Ubuntu in the repo root. See docs/RUNBOOK.md for setup and recovery.
 
 SHELL := /bin/bash
 .DEFAULT_GOAL := help
@@ -9,6 +8,8 @@ PROFILE ?= core
 DATE    ?=
 SPEED   ?= 10
 FROM    ?=
+DEMO_START ?= 08:00
+DEMO_DURATION ?= 600
 
 COMPOSE := docker compose --env-file .env -f infra/docker-compose.yml
 COMPOSE_PROJECT ?= adsb
@@ -25,11 +26,7 @@ SPARK_DEV_RUN   := docker run --rm -v "$(CURDIR):/app" -w /app $(SPARK_DEV_IMAGE
 # Java (Flink jobs) builds with the WSL host's JDK 17 + Maven 3.9 (RUNBOOK §1).
 MVN := mvn -f streaming/pom.xml -B
 
-define todo
-	@echo "make $@: not implemented yet (added in $(1))" >&2; exit 1
-endef
-
-.PHONY: status-monitoring dq test-dags backfill test-dashboards help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
+.PHONY: status-monitoring dq test-dags test-operations backfill test-dashboards help env-check build up down status topics influx-setup hdfs-init reference-hdfs hbase-tables hbase-shell lookup smoke-core logs lint-infra \
         submit-realtime stop-realtime status-realtime submit-archive stop-archive status-archive archive-orphans beeline hive-ddl hive-partitions replay-prepare replay replay-stop poll inject-fixtures dedupe-check ingest-check \
         spark-init spark-pi spark-smoke spark-submit spark-logs airflow airflow-check \
         reference-data test test-python test-batch test-java test-influx lint lint-python lint-java format format-python format-java demo
@@ -219,7 +216,7 @@ lookup: env-check ## Latest state + last 5 flights of one aircraft from HBase RE
 reference-data: ## Download enrichment reference data (~16 MB, idempotent; FORCE=1 to refresh)
 	@bash reference-data/download.sh
 
-test: test-python test-batch test-dags test-java ## Run all unit tests (Python, PySpark, DAGs, Java)
+test: test-python test-batch test-dags test-java test-operations ## Run all unit tests (Python, PySpark, DAGs, Java, demo)
 
 test-dashboards: ## Grafana dashboard JSON checks (also part of test-python)
 	$(PY_DEV_BUILD)
@@ -236,6 +233,9 @@ test-batch: ## PySpark unit tests (Spark local mode, Python 3.12; batch/)
 test-dags: ## Airflow DAG checks in the Airflow image (parse, task order, templates; no DB or network)
 	docker run --rm -v "$(CURDIR):/opt/adsb" -w /opt/adsb --entrypoint python adsb/airflow:3.4.1 \
 	  tests/dags/check_dags.py
+
+test-operations: ## Demo preflight and bounded replay regression (fake stack; no real services)
+	python3 "$(CURDIR)/tests/operations/check_demo.py"
 
 test-java: ## Java: compile, unit + MiniCluster tests, shaded jars, format check (mvn verify)
 	$(MVN) verify
@@ -266,5 +266,14 @@ format-python: ## Python: ruff --fix + black
 format-java: ## Java: spotless apply
 	$(MVN) spotless:apply
 
-demo: ## Replay a day with injected incidents for a dashboard demo
-	$(call todo,Phase 8)
+demo: env-check ## Replay prepared data for 10 minutes with incidents: make demo DATE=2026-12-13
+	@test -n "$(DATE)" || { echo "usage: make demo DATE=YYYY-MM-DD [SPEED=10 DEMO_START=08:00 DEMO_DURATION=600]" >&2; exit 2; }
+	@[[ "$(DEMO_DURATION)" =~ ^[1-9][0-9]*$$ ]] || { echo "DEMO_DURATION must be a positive integer number of seconds" >&2; exit 2; }
+	@instance=$$(sed -n 's/^REPLAY_INSTANCE=//p' .env | tail -1 | tr -d '\r'); \
+	  test -s "data/replay/$(DATE)-$${instance:-prod-0}/manifest.json" || \
+	  { echo "Prepared replay missing: run make replay-prepare DATE=$(DATE) first" >&2; exit 1; }
+	@$(MAKE) --no-print-directory status
+	@$(MAKE) --no-print-directory status-realtime
+	@$(MAKE) --no-print-directory status-archive
+	@echo "Grafana: http://localhost:3000/d/live-airspace (Last 30 minutes); health: http://localhost:3000/d/pipeline-health"
+	@$(MAKE) --no-print-directory replay DATE="$(DATE)" SPEED="$(SPEED)" START="$(DEMO_START)" DURATION="$(DEMO_DURATION)" SCENARIO=demo DETACH=1

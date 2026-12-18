@@ -44,5 +44,9 @@ Thumbs.db
 *.log
 logs/
 
+# Local authoring, review and export files. Public screenshots live in docs/img/.
+/tmp/
+/output/
+
 # Local Claude settings
 .claude/settings.local.json

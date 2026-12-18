@@ -344,9 +344,13 @@ Run with job 1 on YARN after a ×10 demo replay (state: dedupe ids, per-aircraft
 Notes:
 - After a crash, restart **from the newest retained checkpoint**, not from nothing: without `FROM`, the job
   resumes from the Kafka offsets committed by its last checkpoint but with empty state (dedupe ids, alert state).
-- A TaskManager failure inside a running application needs nothing: Flink restarts the tasks from the last
-  checkpoint (`restart-strategy.type: exponential-delay`), and YARN restarts a failed JobManager once
-  (`yarn.application-attempts: 2`; without HA that restart starts with empty state, as above).
+- A TaskManager failure inside a surviving JobManager uses Flink's restart strategy to restore tasks
+  from the last completed checkpoint (`restart-strategy.type: exponential-delay`). A JobManager or
+  whole-NodeManager failure requires manual restore: `yarn.application-attempts: 1` prevents a fresh
+  YARN attempt from silently running with empty state. Restore each job with its own `FROM` path and
+  verify the restored checkpoint ID, new checkpoints and outputs. This is a single-node, non-HA setup.
+- The one-attempt setting applies to newly submitted applications. Existing applications retain their
+  submission settings; adopt it during a planned savepoint stop/resubmit, not by rebuilding Hadoop.
 - Logs of a finished application: `docker compose … exec resourcemanager yarn logs -applicationId <app>`
   (aggregated to `/app-logs`); of a running one: the Flink UI (`http://localhost:8088/proxy/<app>/`).
 
@@ -376,7 +380,7 @@ Without Flink HA, recovery = resume from the newest retained checkpoint (owner's
 |---|---|---|
 | Load | `make replay DATE=2026-12-13 SPEED=10 START=10:00 DURATION=900 DETACH=1` (14:51 UTC) | ×10 replay into Kafka for 15 min |
 | Kill | 2 min after checkpoint `chk-16` (14:56): `docker kill adsb-nodemanager-1` (14:58) | one hidden `.part-…inprogress…` file open; YARN still shows the app RUNNING (a lost node is noticed only after ~10 min) |
-| Stop YARN's own retry | `docker compose … exec resourcemanager yarn application -kill <app>` **before** the NodeManager is back | otherwise YARN starts attempt 2 (`yarn.application-attempts: 2`) with **empty state** from Kafka's committed offsets: never let it complete a checkpoint |
+| Stop YARN's own retry (historical drill) | `docker compose … exec resourcemanager yarn application -kill <app>` **before** the NodeManager is back | This drill used the former two-attempt setting. New submissions now use one attempt, preventing an empty-state replacement. Kill any still-active old application before manual restore; applications submitted with the old setting can still retry. |
 | Restart | `docker compose … start nodemanager` (healthy in < 1 min), then `make submit-archive FROM=hdfs://namenode:8020/flink/checkpoints/<old job id>/chk-16` (newest `chk-*`: `hdfs dfs -ls -t /flink/checkpoints/<job id>`) | new app `_0006` RUNNING, REST `checkpoints.latest.restored.id = 16`; it catches up on the records Kafka received meanwhile |
 | Check | after the replay and one more checkpoint: `make hive-partitions`, then counts in beeline vs `kafka-get-offsets.sh` | **Hive 468,302 + 43 invalid = 468,345 = Kafka**; distinct `(kafka_partition, kafka_offset)` = 468,302 → no record lost, none twice |
 | Clean up | `make archive-orphans`, then `make archive-orphans APPLY=1` | 1 orphan: the file opened after `chk-16` by the dead run. Its records were re-read from Kafka after the restore, so it is not needed. Afterwards `make status-archive` → `in-progress files older than 10 min: 0`. Note: ~20 min after the kill the NameNode closes the abandoned file (lease recovery) and its time changes to then; a first version of the rule ("older than the job's start") missed it for that reason |
@@ -444,13 +448,20 @@ function Get-DrillOffsets {
     if ($offsets.Count -ne 6) { throw 'Expected six raw-topic partitions; inspect the output.' }
     return $offsets
 }
+function Get-FlumeDrillSnapshot {
+    param([string]$Mode)
+    & wsl.exe --cd /mnt/d/Dev/adsb-platform -- bash infra/scripts/flume-drill-snapshot.sh $Mode
+    if ($LASTEXITCODE -ne 0) { throw "WSL Flume helper failed: $Mode" }
+}
 function Get-DrillSpool {
-    $lines = dc exec -T flume bash -c 'shopt -s nullglob; files=(/var/spool/adsb/*.ndjson); if ((${#files[@]})); then cat "${files[@]}" | wc -l; else echo 0; fi'
+    $lines = Get-FlumeDrillSnapshot spool
     return [long]($lines | Select-Object -Last 1)
 }
 function Get-DrillFlume {
-    $response = dc exec -T flume bash -c 'exec 3<>/dev/tcp/127.0.0.1/${FLUME_MONITORING_PORT:-34545}; printf "GET /metrics HTTP/1.0\r\n\r\n" >&3; cat <&3'
-    $metrics = ($response | Select-Object -Last 1) | ConvertFrom-Json
+    $response = Get-FlumeDrillSnapshot metrics
+    $json = @($response | Where-Object { $_.TrimStart().StartsWith('{') }) -join "`n"
+    if (-not $json) { throw 'No JSON body from Flume /metrics.' }
+    $metrics = $json | ConvertFrom-Json -ErrorAction Stop
     if ($null -eq $metrics.'SOURCE.spool'.EventAcceptedCount -or
         $null -eq $metrics.'CHANNEL.disk'.ChannelSize -or
         $null -eq $metrics.'SINK.kafka'.EventDrainSuccessCount) {
@@ -468,6 +479,10 @@ make status-archive
 ```
 
 Both jobs must be RUNNING and have completed checkpoints. Paste those lines before proceeding.
+`Get-FlumeDrillSnapshot` runs a checked-in Bash helper through WSL. Windows PowerShell can
+strip quotes in native `bash -c` arguments and add CRLF when piping scripts to Bash; earlier
+attempts returned `GET` and `ambiguous redirect`. The WSL helper avoids both paths.
+Parsing failure invalidates the baseline; it does not prove the Flume channel is nonempty.
 Warm up with a short replay so first-write spool retention cleanup happens **before** the baseline:
 
 ```powershell
@@ -482,7 +497,7 @@ Then capture the baseline:
 
 ```powershell
 $drillSpoolBefore = Get-DrillSpool
-$drillFilesBefore = @(dc exec -T flume bash -c 'ls -1 /var/spool/adsb/*.ndjson')
+$drillFilesBefore = @(Get-FlumeDrillSnapshot files)
 $drillOffsetsBefore = Get-DrillOffsets
 $drillFlumeBefore = Get-DrillFlume
 if ($drillFlumeBefore.Channel -ne 0) { throw 'Drain Flume before starting.' }
@@ -535,7 +550,7 @@ Do not start another producer before taking the final measurements:
 
 ```powershell
 $drillSpoolAfter = Get-DrillSpool
-$drillFilesAfter = @(dc exec -T flume bash -c 'ls -1 /var/spool/adsb/*.ndjson')
+$drillFilesAfter = @(Get-FlumeDrillSnapshot files)
 if (@($drillFilesBefore | Where-Object { $_ -notin $drillFilesAfter }).Count) {
     throw 'Spool retention removed baseline files; spool delta is invalid.'
 }
@@ -577,9 +592,10 @@ and discuss the cause/options. Leave services running after a successful drill.
 
 1. Start replay; record both YARN application IDs, Flink job IDs, and newest **completed**
    checkpoint paths while HDFS is healthy. Capture Kafka offset boundaries and sink baselines.
-2. Kill the NodeManager; kill **both** old YARN applications before bringing the node back,
-   following §5.4. This node hosts both JobManagers as well as both TaskManagers, so automatic
-   TaskManager-only recovery is not the expected path here.
+2. Kill the NodeManager; ensure **both** old YARN applications are terminal before submitting
+   replacements, following §5.4. New submissions use one YARN attempt; kill any still-active old
+   applications, especially those submitted with the former two-attempt setting. This node hosts
+   both JobManagers as well as both TaskManagers, so TaskManager-only recovery is not expected here.
 3. Start the node, wait for healthy, restore each job with its own `FROM=<checkpoint>`.
    Verify the restored checkpoint IDs in the Flink REST API, new checkpoints, and catch-up.
 4. Compare archive rows/unique Kafka coordinates within the measured offset ranges (§5.7),
@@ -667,6 +683,24 @@ seek approval for any correction to Architecture §5's catchup claim. Exact comm
   duration, scheduler → Docker VM memory, HDFS capacity, API budget. Airflow panels stay empty until a DAG runs
   with the monitoring profile up; API budget only in live mode. Lag of `hdfs-archiver` rises for up to 5 min
   during a replay and drops at each checkpoint (it commits offsets on checkpoint): that is normal.
+
+### Movement point identity upgrade
+
+The movement sink now adds `aircraft_hex` as a tag while retaining the existing `hex` field.
+This prevents two aircraft moving at one airport in the same millisecond from overwriting each
+other. Grafana's existing `count` sum queries remain compatible with the new points.
+
+Apply the change during a planned upgrade: stop the replay if running, `make stop-realtime`, save
+the printed savepoint path, then `make submit-realtime FROM=<that path>` (this rebuilds the job jar).
+The new submission also adopts `yarn.application-attempts: 1`. Do not rebuild or recreate Hadoop
+just to apply this change. Resume the producer and check the job state and completed checkpoints.
+
+Earlier points without the tag cannot recover movements that already overwrote one another.
+Restoring an older, pre-upgrade checkpoint can re-emit a movement under its new identity alongside
+the legacy point; counts across that overlap can be duplicated. Prefer the final upgrade savepoint
+and use a post-upgrade time range for new demonstrations. For auditing only new-format records,
+filter Flux with `exists r.aircraft_hex`. Historical repair requires a deliberate replay/rebuild of
+the affected interval; this upgrade does not delete or rewrite existing InfluxDB data.
 
 ## 7. Nightly batch (Airflow, task 6.4)
 

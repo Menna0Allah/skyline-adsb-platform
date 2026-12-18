@@ -6,6 +6,10 @@ Phase 4 extends the same Flink job with per-aircraft state and flight summaries 
 
 Phase 5 reads the same raw Kafka topic through an independent Flink archive job, preserving records as Parquet in HDFS for Hive SQL queries. See the [Phase 5 reference](PHASE_5_REFERENCE.md) for the shared files and the archive path.
 
+The [Phase 6 reference](PHASE_6_REFERENCE.md) covers historical processing of those files, including the shared deduplication rules and publication of daily metrics to the Grafana Trends dashboard.
+
+The [Phase 7 reference](PHASE_7_REFERENCE.md) covers job metrics, Pipeline Health, and Grafana alerting, including the rule that reads this phase's emergency alerts from InfluxDB.
+
 This guide covers the Phase 3 implementation and the shared files it depends on. **★ marks the most important files to study first.** Infrastructure and ingestion from earlier phases are included as dependencies. HBase functionality belongs to Phase 4, and the archive job belongs to Phase 5.
 
 The inventory omits generated build output and Python package initializer files. Some shared helpers were introduced by later refactoring; this guide describes how the current project supports Phase 3.

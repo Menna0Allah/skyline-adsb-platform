@@ -13,9 +13,11 @@ containerized.taskmanager.env.TZ: UTC
 # also puts it on the system classpath, so classes such as the Kafka client exist twice and the job
 # fails with "LinkageError: loader constraint violation" (seen on the first submit, 2026-12-16).
 yarn.classpath.include-user-jar: DISABLED
-# A failed JobManager is restarted once by YARN. Without HA it restarts from the Kafka offsets
-# committed by the last checkpoint, with empty state (RUNBOOK §5).
-yarn.application-attempts: 2
+# No automatic replacement JobManager: without HA, a new YARN attempt can start from committed
+# Kafka offsets with empty operator state. Fail the application instead; restore explicitly with
+# make submit-realtime|submit-archive FROM=<completed checkpoint/savepoint> (RUNBOOK §5).
+# TaskManager failures within a surviving JobManager still use Flink's restart strategy below.
+yarn.application-attempts: 1
 
 # --- Memory (one job ≈ 2.5 GB of the 6 GB YARN pool, RUNBOOK §4.3) -----------------------------
 jobmanager.memory.process.size: 1024m

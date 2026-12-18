@@ -549,7 +549,7 @@ record after a restart is harmless). Both `acks=all`, lz4.
 |---|---|---|---|
 | `airspace` | `country` (ISO-3 code, or `water`), `alt_band` | `aircraft_count`, `avg_gs_kt` (null if no speeds), `climbing`, `descending`, `military` (all integers but avg) | window end · every 15 s per key with aircraft. Each aircraft counts **once per 1 min window**, in the country/band of its **latest** position in that window |
 | `aircraft_position` | `hex`, `alt_band` | `lat`, `lon`, `alt_ft`, `gs_kt`, `track_deg`, `callsign`, `squawk`, `country`, `airline`, `aircraft_type` | `event_ts` · at most one per aircraft per **5 s** of event time (not windowed, so the map is not delayed by the watermark) |
-| `airport_movements` | `airport_icao`, `direction` (`arrival`/`departure`) | `count=1i`, `hex`, `callsign` | `event_ts` of the `on_ground` change · one point per take-off/landing within 15 km of an airport; dashboards `sum()` per period |
+| `airport_movements` | `airport_icao`, `direction` (`arrival`/`departure`), `aircraft_hex` | `count=1i`, `hex`, `callsign` | `event_ts` of the `on_ground` change · one point per take-off/landing within 15 km of an airport; dashboards `sum()` per period |
 | `alerts` | `type`, `severity`, `hex` | `value=1i`, `lat`, `lon`, `alt_ft`, `callsign`, `squawk`, `message` | `event_ts` · one per alert (§3.8) |
 | `ingestion` | `source` (`live`/`replay`/`receiver`, `unknown` for invalid records) | `events_in`, `dlq_count` | processing-time window end · every 15 s |
 
@@ -558,6 +558,11 @@ How this differs from the sketch in ARCHITECTURE §3.3 step 6 (same intent, simp
 without double counting across overlapping windows); the `military` count is a field of `airspace`;
 map positions are throttled per aircraft (5 s) instead of a 15 s window emitter. Movements need the
 `on_ground` flag: sources without it (some MLAT) produce none.
+
+Since the publication-readiness fix, `aircraft_hex` is part of each movement's tag set. Different
+aircraft at one airport/direction/timestamp remain separate points; retrying the same movement
+keeps its identity. The existing `hex` field is retained for readers. Earlier untagged points
+remain historical data and are not repaired automatically; see RUNBOOK's movement identity upgrade.
 
 **Metrics** (Flink operator metrics): `eventsValid`, `dlq_<reason>`, `dedupeDroppedId`, `dedupeDroppedNear`,
 `alertsRaised`, plus the InfluxDB sink metrics (§7); HBase (§9): `flightsStarted`, `flightsClosed`,

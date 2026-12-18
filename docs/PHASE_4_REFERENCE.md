@@ -8,6 +8,10 @@ This guide describes the existing implementation. The plan records Phase 4 accep
 
 The [Phase 5 reference](PHASE_5_REFERENCE.md) covers the independent archive job that reads the same Kafka topic and stores full report records in HDFS for Hive, alongside this phase's HBase state and flight summaries.
 
+The [Phase 6 reference](PHASE_6_REFERENCE.md) explains how Spark reuses the flight-session rule to build separate historical flight datasets and daily KPIs from archived observations.
+
+The [Phase 7 reference](PHASE_7_REFERENCE.md) maps HBase and the shared Flink job into operational monitoring, dashboards, and alerts.
+
 ## 1. Where the phases connect
 
 ```text

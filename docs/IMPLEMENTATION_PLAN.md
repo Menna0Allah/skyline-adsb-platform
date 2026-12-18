@@ -186,11 +186,21 @@ Acceptance ★
 - Next: …
 -->
 
+### 2026-12-18 — Publication-readiness fixes
+- Fixed: movement point identity includes deterministic `aircraft_hex` tag, retaining existing fields; regression covers simultaneous aircraft and stable retry identity. New YARN submissions use one application attempt to prevent silent empty-state replacement; task-level restart and explicit checkpoint/savepoint recovery remain supported.
+- Added: bounded `make demo` with prepared-data/service/job preflight; isolated fake-stack checks in `make test-operations` and `make test`; recovery configuration regression; five-job GitHub Actions workflow for Python, Java, Spark, Airflow and infrastructure. No live API or developer secrets required.
+- Prepared for publication: README rewritten with architecture, four cropped demonstration screenshots, startup/batch instructions and reliability limits. `docs/img/README.md` records screenshot provenance. `/tmp/` and `/output/` are ignored; public screenshots remain eligible for Git.
+- Documentation: movement schema transition and manual recovery behavior recorded in DATA_CONTRACTS, ARCHITECTURE, RUNBOOK and the opening guide. Existing historical evidence and the owner's pending failure drills are preserved.
+- Validation: **365 passed, 5 skipped** (Python 146, Java 172 passed / 5 opt-in live Influx checks skipped, Spark 47). Maven verify: BUILD SUCCESS, all five modules; DAG, Ruff/Black/Spotless, ShellCheck, Compose, promtool, fake-stack demo checks and actionlint passed. README local links and four PNG assets verified; bounded credential/signature scan of publication candidates and reachable Git history found no matches. No running pipeline was restarted, no archive downloaded and no live API called. Changes are local and uncommitted; hosted CI awaits push.
+- Next: record final verification, commit/push the intended source/docs/assets when requested, then observe the first hosted CI run. Apply runtime changes with savepoint stop/resubmit; existing jobs retain their submitted settings. This does not close the pending Phase 8 failure drills.
+
 ### 2026-12-17 — 8.1 Failure drill preparation (owner runs pending)
 - Authorized order: owner requested Phase 8 work before closing Phase 7; screenshots, Grafana v2 ideas, and `phase-7-done` remain pending.
 - Prepared: RUNBOOK §5.6–5.12 maps all six Architecture §5 failures to prior evidence and pending procedures. §5.7 has PowerShell commands for a five-minute Kafka outage, Flume buffering, spool/Kafka deltas, and HDFS row/unique-offset reconciliation against the drill's Kafka offset ranges on the populated stack.
 - Review findings: killing the single NodeManager affects both jobs and requires explicit checkpoint restores; HBase can couple job 1 to an HDFS outage; no dedicated quota alert is provisioned; Airflow catchup does not retry failed runs. InfluxDB rebuild tooling and the remaining exact drill commands still need verification/preparation. No architecture decisions changed.
 - Evidence: documentation/source inspection only; no outage, download, live API call, or acceptance run performed. Task 8.1 remains unchecked.
+- Baseline attempt (owner): spool 468,522, raw end offsets 104797 / 117889 / 103637 / 102293 / 119569 / 122777; Flume helper returned `GET` instead of JSON, so no valid baseline yet. Corrected Windows PowerShell quoting by piping Bash scripts through stdin, made JSON parsing terminate on failure, and distinguished missing metrics from a nonempty channel. Owner retry pending.
+- Second helper attempt failed with `ambiguous redirect`; stopped and owner approved switching the helper to WSL. Added read-only `infra/scripts/flume-drill-snapshot.sh` (metrics/spool/file list); PowerShell now invokes this file through WSL instead of passing Bash code as arguments/stdin. Runtime retry pending; Kafka outage has not started.
 - Next: owner runs Kafka drill baseline, outage, and recovery in order; record actual output before claiming a pass. Finish remaining drills one at a time, then commit task 8.1.
 
 ### 2026-12-17 — Phase 7 acceptance evidence (screenshots pending)

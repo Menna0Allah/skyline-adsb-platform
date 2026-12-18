@@ -71,8 +71,8 @@ class OutputFormatsTest {
                         InfluxPoints.movement(
                                 new Movement("HECA", Movement.ARRIVAL, "010246", "MSR967", T0)))
                 .isEqualTo(
-                        "airport_movements,airport_icao=HECA,direction=arrival count=1i,"
-                                + "hex=\"010246\",callsign=\"MSR967\" "
+                        "airport_movements,aircraft_hex=010246,airport_icao=HECA,direction=arrival"
+                                + " count=1i,hex=\"010246\",callsign=\"MSR967\" "
                                 + T0);
         assertThat(InfluxPoints.alert(alert()))
                 .startsWith("alerts,hex=017ff1,severity=critical,type=squawk_7700 value=1i,")
@@ -85,6 +85,20 @@ class OutputFormatsTest {
         i.dlqCount = 2;
         assertThat(InfluxPoints.ingestion(i))
                 .isEqualTo("ingestion,source=replay events_in=100i,dlq_count=2i " + T0);
+    }
+
+    @Test
+    void simultaneousMovementsStayDistinctAndRetriesKeepTheSameIdentity() {
+        Movement first = new Movement("HECA", Movement.ARRIVAL, "000001", "TEST1", T0);
+        Movement second = new Movement("HECA", Movement.ARRIVAL, "000002", "TEST2", T0);
+        String firstLine = InfluxPoints.movement(first);
+        String secondLine = InfluxPoints.movement(second);
+        // Influx identity is measurement + tags + timestamp; fields do not distinguish points.
+        String firstKey = firstLine.substring(0, firstLine.indexOf(' ')) + " " + T0;
+        String secondKey = secondLine.substring(0, secondLine.indexOf(' ')) + " " + T0;
+        assertThat(firstKey).isNotEqualTo(secondKey);
+        assertThat(InfluxPoints.movement(first)).isEqualTo(firstLine);
+        assertThat(firstLine).contains("hex=\"000001\"");
     }
 
     @Test
